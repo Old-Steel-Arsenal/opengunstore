@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-11-13 12:00:00.000000",
- "description": "What happened with a marketing contact: a consent, an unsubscribe, a request, a send. Written by the system only.",
+ "description": "What happened with a marketing contact, such as a send or an unsubscribe. Written by the system.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -53,7 +53,8 @@
    "fieldname": "mail",
    "fieldtype": "Data",
    "label": "Mail",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "campaign",
@@ -85,7 +86,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Event",

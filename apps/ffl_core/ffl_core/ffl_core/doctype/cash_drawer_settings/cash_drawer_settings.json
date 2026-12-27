@@ -21,15 +21,13 @@
    "fieldname": "variance_threshold",
    "fieldtype": "Currency",
    "label": "Count difference that needs a reason",
-   "default": "20",
-   "description": "A close this far over or short needs a written reason and is flagged on the weekly report."
+   "default": "20"
   },
   {
    "fieldname": "expense_cap",
    "fieldtype": "Currency",
    "label": "Biggest cash expense",
-   "default": "200",
-   "description": "A single expense above this cannot be paid from the drawer."
+   "default": "200"
   },
   {
    "fieldname": "expenses_tab",
@@ -52,7 +50,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-02 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Cash Drawer Settings",

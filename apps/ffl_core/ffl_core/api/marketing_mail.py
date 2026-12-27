@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import frappe
-from frappe import _
-from frappe.utils import get_url, now_datetime
+from frappe.utils import get_url
 
-from ffl_core.marketing import CONTACT
-from ffl_core.marketing.contacts import get_or_create, normalize_email
-from ffl_core.marketing.mailer import SERVICE, send
+from ffl_core.marketing import campaigns, templating
 from ffl_core.roles import MARKETING_MANAGER_ROLES
 
-TEST_MAIL = "test"
+# Variables: sent_by, link.
+TEST = templating.Stored(
+	subject="Test email",
+	preheader="A test of {{ brand.name }}'s marketing email.",
+	body="""<p style="margin:0 0 18px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;font-weight:bold;color:#1c1c1c;">Test email</p>
+<p style="margin:0 0 16px 0;">Hello {{ contact.first_name or "there" }},</p>
+<p style="margin:0 0 16px 0;">This is a test of {{ brand.name }}'s marketing email, sent to {{ contact.email }} by {{ sent_by }}. It went through the same queue, headers, tracking and unsubscribe link as every marketing email.</p>
+<p style="margin:0 0 24px 0;">Check the logo, the address and phone at the bottom, and the Unsubscribe link.</p>
+<p style="margin:0;"><a href="{{ track(link) }}" style="display:inline-block;padding:15px 34px;background-color:{{ brand.accent_text }};color:#ffffff;text-decoration:none;font-weight:bold;letter-spacing:.04em;text-transform:uppercase;">Test link</a></p>""")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -27,12 +32,4 @@ def send_test_email() -> dict:
 	    marketing status (a test is refused for an unsubscribed, bounced or complained one)}.
 	"""
 	frappe.only_for(MARKETING_MANAGER_ROLES)
-	user = frappe.db.get_value("User", frappe.session.user, ["email", "first_name", "last_name"], as_dict=True)
-	email = normalize_email(user.email if user else "")
-	if not email:
-		frappe.throw(_("Your user account has no valid email address to send the test to."))
-	contact = get_or_create(email, first_name=user.first_name, last_name=user.last_name, source="staff-test")
-	campaign = f"test:{now_datetime():%Y%m%d%H%M%S}:{frappe.generate_hash(length=8)}"
-	queued = send(contact, TEST_MAIL, _("Test email"), "test", {"sent_by": frappe.session.user, "link": get_url()},
-		category=SERVICE, campaign=campaign)
-	return {"queued": queued, "email": email, "status": frappe.db.get_value(CONTACT, email, "status")}
+	return campaigns.send_test(TEST, {"sent_by": frappe.session.user, "link": get_url()}, mail="test")

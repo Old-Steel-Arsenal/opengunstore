@@ -93,9 +93,39 @@ class CustomerEmailPhone(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Contact", linked, "email_id"), email)
 		self.assertEqual(frappe.db.count("Dynamic Link", {"parenttype": "Contact", "link_name": doc.name}), 1)
 
+	def test_a_quickly_made_customer_keeps_the_phone(self):
+		from ffl_core.api.manual_order import quick_create_individual
+
+		name = quick_create_individual({"customer_name": f"_Test Quick {frappe.generate_hash(length=6)}",
+			"email_id": _email(), "phone": "5125550105"})["name"]
+		self.assertEqual(frappe.db.get_value("Customer", name, ["mobile_no", "ffl_phone"]), ("5125550105", "5125550105"))
+		frappe.get_doc("Contact", frappe.db.get_value("Customer", name, "customer_primary_contact")).save(ignore_permissions=True)
+		_save(name, customer_details="note")
+		self.assertEqual(frappe.db.get_value("Customer", name, ["mobile_no", "ffl_phone"]), ("5125550105", "5125550105"))
+
 	def test_a_legacy_phone_does_not_block_a_save(self):
 		doc = _customer(ffl_phone="5125550104")
 		legacy = "937-626-0217 ext 2 (work, after 5pm only)"   # older data the Phone check would refuse
 		frappe.db.set_value("Contact", doc.customer_primary_contact, "mobile_no", legacy)
 		frappe.db.set_value("Customer", doc.name, {"mobile_no": legacy, "ffl_phone": legacy})
 		_save(doc.name, customer_details="note")
+
+
+class ContactSaveLocks(FrappeTestCase):
+	def test_a_contact_that_is_nobodys_primary_locks_no_customer(self):
+		from frappe.database import get_db
+
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": f"_Test Lock {frappe.generate_hash(length=6)}"})
+		contact.insert(ignore_permissions=True)
+		contact.add_email(_email(), is_primary=1)
+		contact.save(ignore_permissions=True)
+		conf = frappe.conf
+		other = get_db(socket=conf.db_socket, host=conf.db_host, port=conf.db_port, user=conf.db_user or conf.db_name,
+			password=conf.db_password, cur_db_name=conf.db_name)
+		self.addCleanup(other.close)
+		self.addCleanup(other.rollback)
+		# Another register adds a customer: with the table locked it would wait, then raise QueryTimeoutError.
+		other.sql("set innodb_lock_wait_timeout = 1")
+		name = f"_Test Lock {frappe.generate_hash(length=6)}"
+		other.sql("insert into `tabCustomer` (name) values (%s)", name)
+		self.assertTrue(other.sql("select name from `tabCustomer` where name = %s", name))

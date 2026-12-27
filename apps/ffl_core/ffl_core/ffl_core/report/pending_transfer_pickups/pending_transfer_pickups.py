@@ -21,16 +21,16 @@ def _columns():
 	return [
 		{"label": _("Acquisition"), "fieldname": "acquisition", "fieldtype": "Link",
 			"options": "FFL Acquisition", "width": 150},
-		{"label": _("Received"), "fieldname": "received", "fieldtype": "Date", "width": 100},
-		{"label": _("Days In Store"), "fieldname": "days_in_store", "fieldtype": "Int", "width": 100},
+		{"label": _("Received"), "fieldname": "received", "fieldtype": "Date", "width": 115},
+		{"label": _("Days In Store"), "fieldname": "days_in_store", "fieldtype": "Int", "width": 125},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link",
 			"options": "Customer", "width": 170},
-		{"label": _("Phone"), "fieldname": "phone", "fieldtype": "Data", "width": 120},
+		{"label": _("Phone"), "fieldname": "phone", "fieldtype": "Data", "align": "left", "width": 140},
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link",
 			"options": "Item", "width": 180},
 		{"label": _("Serial"), "fieldname": "serial", "fieldtype": "Link",
 			"options": "Serial No", "width": 150},
-		{"label": _("Shipped By"), "fieldname": "source_name", "fieldtype": "Data", "width": 170},
+		{"label": _("Shipped By"), "fieldname": "source_name", "fieldtype": "Data", "align": "left", "width": 240},
 	]
 
 

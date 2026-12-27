@@ -170,6 +170,16 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		self.assertEqual(si.update_stock, 1)
 		self.assertIsNone(_row(self._rows(enabled=True), si.name))
 
+	def test_create_order_says_when_nothing_is_left_for_the_queue(self):
+		self._stock_acc(2, frappe.db.get_value("POS Profile", self.pos_profile, "warehouse"))
+		customer = self._indiv("PD Complete Buyer")
+		for order, complete in (({"dispose_now": 1, "payment_received": 1}, True),
+				({"dispose_now": 1}, False), ({"payment_received": 1}, False)):
+			with self.subTest(order=order):
+				out = self._direct_order(customer=customer, **order)
+				self.assertEqual(out["complete"], complete)
+				self.assertEqual(_row(self._rows(enabled=True), out["sales_invoice"]) is None, complete)
+
 	def test_pickup_without_address_marks_picked_up(self):
 		"""No ship_to at all (a counter pickup): the row carries
 		has_ship_address=False for the UI, and Mark Shipped both issues the
@@ -231,7 +241,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		self._stock_acc(1, si.items[0].warehouse)
 		with self.assertRaises(frappe.ValidationError) as cm:
 			manual_order.mark_shipped_manually(si.name)
-		self.assertIn("outstanding", str(cm.exception).lower())
+		self.assertIn("is not paid in full", str(cm.exception).lower())
 
 	def test_desk_invoice_neither_queues_nor_marks(self):
 		"""A desk-made invoice (no SO, no POS Profile, no FFL) shares arm3's
@@ -257,7 +267,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		of the DN leg) must not dead-lock the row: can_mark_shipped=True,
 		Mark Shipped books NO Delivery Note, warns the operator, and the
 		row leaves."""
-		serial = self._stocked_serial("PD-ANT-1", item_code="BO-ANTIQUE")
+		serial = self._stocked_serial(f"PD-ANT-{frappe.generate_hash(length=6)}", item_code="BO-ANTIQUE")
 		out = manual_order.create_order({
 			"buyer_type": "individual",
 			"customer": self._indiv("PD Antique Buyer"),
@@ -335,6 +345,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 			with self.assertRaises(frappe.ValidationError) as cm:
 				ss_api.push_shipment(out["sales_invoice"])
 		self.assertIn("no shipping address", str(cm.exception).lower())
+		self.assertIn("Mark Picked Up", str(cm.exception))   # what the card calls it without an address
 
 	def test_pickup_clears_customer_default_address(self):
 		"""A returning customer's default Shipping address must NOT make a
@@ -468,3 +479,76 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 			so_detail="X", sales_order="SO-X", delivered_by_supplier=1,
 			item_code=ACC_ITEM)])
 		self.assertEqual(manual_order._undelivered_stock_lines(dropship), [])
+
+
+class OnlyOpenOrdersAreLoaded(DirectOrderFixtures):
+	"""_still_open keeps finished orders out of the queue's loop; it may never keep out one the
+	retention rule would have shown."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		self.tag = f"PD-{frappe.generate_hash(length=6).upper()}-"   # a class rolls back once, at its end
+
+	def _guns(self, *names, item="BO-GUN", ffl=DEST_FFL, extra=(), **over) -> str:
+		serials = [f"{self.tag}{n}" for n in names]
+		for serial in serials:
+			self._stocked_serial(serial, item_code=item)
+		out = manual_order.create_order({
+			"buyer_type": "business", "customer": self._biz("PD Queue Dealer"), "pos_profile": self.pos_profile,
+			"destination_ffl": ffl, "dispose_now": 0, "payment_received": 0,
+			"items": [{"item_code": item, "qty": 1, "rate": 700, "serials": [s]} for s in serials] + list(extra),
+			**over})
+		return out["sales_invoice"]
+
+	def _disposed(self, si_name: str) -> str:
+		with patch.object(manual_order, "_shipstation_enabled", return_value=False):
+			manual_order.dispose_order(si_name)
+		return si_name
+
+	def _orders(self) -> dict[str, str]:
+		acc = {"item_code": ACC_ITEM, "qty": 1, "rate": 250}
+		direct = lambda name, **kw: self._direct_order(customer=self._biz(f"PD Queue {name}"),  # noqa: E731
+			buyer_type="business", **kw)["sales_invoice"]
+		one_left = self._disposed(self._guns("TWO1", "TWO2"))
+		frappe.db.delete("FFL Disposition", {"sales_invoice": one_left, "serial": f"{self.tag}TWO2"})
+		no_profile = self._disposed(self._ship(self._stocked_serial(f"{self.tag}OLD"), update_stock=0,
+			buyer_type="Business").name)
+		out = {
+			"unpaid": direct("Unpaid"), "undelivered": direct("Undelivered"),
+			"undisposed": self._guns("UND"), "one_left": one_left,
+			"stock_left": self._disposed(self._guns("MIX", extra=[acc])),
+			"not_pushed": self._disposed(self._guns("SHIP")),
+			"owes_no_profile": no_profile,
+			"antique": self._guns("ANT", item="BO-ANTIQUE", ffl=None),
+			"bundle_only": self._disposed(self._guns("BUN")),
+			"done": self._disposed(self._guns("DONE")), "done_direct": direct("Done"),
+		}
+		self._stock_acc(1, frappe.db.get_value("Sales Invoice Item", {"parent": out["done_direct"]}, "warehouse"))
+		manual_order.mark_shipped_manually(out["done_direct"])
+		manual_order.mark_shipped_manually(out["done"])
+		frappe.db.set_value("Sales Invoice Item", {"parent": out["bundle_only"]}, "serial_no", None)
+		for key, name in out.items():
+			if key not in ("unpaid", "owes_no_profile"):
+				self._paid(name)
+		return out
+
+	def test_the_queue_is_the_same_with_and_without_the_filter(self):
+		orders = self._orders()
+		key_of = {name: key for key, name in orders.items()}
+		for enabled in (True, False):
+			shown = {key_of[r["sales_invoice"]] for r in self._rows(enabled) if r["sales_invoice"] in key_of}
+			with patch.object(manual_order, "_still_open", side_effect=lambda names, ss: set(names)):
+				unfiltered = {key_of[r["sales_invoice"]] for r in self._rows(enabled) if r["sales_invoice"] in key_of}
+			with self.subTest(shipstation=enabled):
+				self.assertEqual(shown, unfiltered)
+				self.assertLessEqual({"unpaid", "undelivered", "undisposed", "one_left", "stock_left",
+					"owes_no_profile", "antique"}, shown)
+				self.assertEqual("not_pushed" in shown, enabled)
+				self.assertFalse({"done", "done_direct"} & shown)
+
+	def test_finished_orders_are_not_loaded(self):
+		orders = self._orders()
+		names = [orders[k] for k in ("done", "done_direct", "not_pushed", "undisposed")]
+		self.assertEqual(manual_order._still_open(names, False), {orders["undisposed"]})
+		self.assertEqual(manual_order._still_open(names, True), {orders["undisposed"], orders["not_pushed"]})
+		self.assertEqual(manual_order._still_open([], True), set())

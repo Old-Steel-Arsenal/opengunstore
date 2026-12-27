@@ -123,8 +123,8 @@ def validate_trade_in_credit_rows(doc, method: str | None = None) -> None:
 		if not source or (getattr(row, "ffl_trade_in_acquisition", None)
 				and getattr(row, TRADE_IN_STOCK_ENTRY_FIELD, None)):
 			frappe.throw(_(
-				"Row #{0}: a Trade-in Credit line must be added through the POS "
-				"Trade-in dialog — it has no linked trade-in record."
+				"Row #{0}: this Trade-in Credit has no trade-in behind it. Remove it and use Trade-in on "
+				"the register."
 			).format(row.idx))
 		doctype, acq_name = source
 		if acq_name in seen:
@@ -149,9 +149,8 @@ def validate_trade_in_credit_rows(doc, method: str | None = None) -> None:
 		p = rate_precision(getattr(doc, "doctype", "POS Invoice"))
 		if flt(row_rate(doc, row), p) != flt(-value, p):
 			frappe.throw(_(
-				"Row #{0}: Trade-in Credit must equal the recorded trade-in value: "
-				"expected {1}, found {2}. Edit the trade-in ({3}) "
-				"instead of the invoice line."
+				"Row #{0}: the Trade-in Credit is {2}, but the trade-in is recorded at {1}. Edit the "
+				"trade-in ({3}) instead of the invoice line."
 			).format(row.idx, flt(-value, p), flt(row_rate(doc, row), p), acq_name))
 		_require_unspent(acq_name, doc, "ffl_trade_in_acquisition" if doctype == "FFL Acquisition"
 			else TRADE_IN_STOCK_ENTRY_FIELD)
@@ -172,8 +171,8 @@ def validate_trade_in_credit_rows(doc, method: str | None = None) -> None:
 	# validate; asking again here keeps the gate whole for a caller that skips it.
 	if flt(getattr(doc, "grand_total", 0)) < 0 and not negative_trade_in_ok(doc):
 		frappe.throw(_(
-			"This sale comes to {0}: only trade-in credit may take a sale below zero, and never by more than the "
-			"credit. Remove the other negative line or the invoice discount."
+			"This sale comes to {0}. Only trade-in credit can take a sale below zero, so remove the "
+			"other negative line or the invoice discount."
 		).format(flt(getattr(doc, "grand_total", 0))))
 
 
@@ -204,8 +203,8 @@ def _book_accessories(stock_entry: str) -> None:
 	if se.docstatus == 1:
 		return
 	if se.docstatus == 2:
-		frappe.throw(_("Trade-in receipt {0} is cancelled — remove the credit line or re-run the Trade-in "
-			"dialog.").format(stock_entry))
+		frappe.throw(_("Trade-in receipt {0} is cancelled. Remove the credit line, or do the trade-in again.").format(
+			stock_entry))
 	from ffl_core.api.firearm_intake import _register_no_serial, settle_received_serial
 	# An antique gun parked by the Trade-in dialog (trade_in._park_antique): the receipt makes its Serial No, then
 	# the gun's own facts are stamped on it, as a gun's acquisition does (firearm_intake.complete_intake).
@@ -241,6 +240,5 @@ def _require_unspent(acq_name: str, doc, field: str = "ffl_trade_in_acquisition"
 	)
 	if used:
 		frappe.throw(_(
-			"Trade-in {0} was already credited on invoice {1} — a trade-in can "
-			"only be spent once."
+			"Trade-in {0} was already credited on invoice {1}. It can be used only once."
 		).format(acq_name, used[0][0]))

@@ -1,20 +1,12 @@
 // FastBound Settings client script.
 //
-// Three actions, all whitelisted Python entry-points that only ever surface
-// what the server returns; no credentials touch the client:
-//   Test Connection    — on the toolbar: the thing to press after every change.
-//   Sync FastBound Lists / Import Bound Book — in the FastBound menu. The
-//   import is a one-time migration, not something to make the primary button.
+// Test Connection is on the toolbar: pressed after every change. Sync FastBound Lists and Import Bound
+// Book (a one-time migration) are in the FastBound menu.
 
 frappe.ui.form.on('FastBound Settings', {
 	refresh(frm) {
-		// Every button in this group makes a live FastBound call. With the
-		// integration switched off they can only ever report "switched off", so
-		// offer nothing rather than three ways to be told the same thing. The
-		// server refuses regardless — this is the UI half.
 		if (!frm.doc.enabled) return;
-		const $test = frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
-		$test.removeClass('btn-default').addClass('btn-primary');
+		frm.add_custom_button(__('Test Connection'), () => testConnection(frm)).removeClass('btn-default').addClass('btn-primary');
 		frm.add_custom_button(__('Sync FastBound Lists'), () => syncSmartLists(frm), __('FastBound'));
 		frm.add_custom_button(__('Import Bound Book'), () => promptImport(frm), __('FastBound'));
 	},
@@ -24,7 +16,7 @@ function testConnection(frm) {
 	frappe.call({
 		method: 'ffl_integrations.fastbound.client_api.test_connection',
 		freeze: true,
-		freeze_message: __('Calling FastBound...'),
+		freeze_message: __('Checking with FastBound…'),
 		callback(r) {
 			if (r.message && r.message.ok) {
 				frappe.show_alert({
@@ -40,12 +32,13 @@ function syncSmartLists(frm) {
 	frappe.call({
 		method: 'ffl_integrations.fastbound.client_api.sync_smart_lists',
 		freeze: true,
-		freeze_message: __('Fetching acquisition + disposition types from FastBound...'),
+		freeze_message: __('Reading the lists from FastBound…'),
 		callback(r) {
 			if (r.message && r.message.ok) {
 				frappe.show_alert({
-					message: __('Synced {0} acquisition + {1} disposition type(s) from FastBound.',
-						[r.message.acquire_count, r.message.dispose_count]),
+					message: __('FastBound lists synced: {0}, {1}.', [
+						ffl.count(r.message.acquire_count, 'acquisition type', 'acquisition types'),
+						ffl.count(r.message.dispose_count, 'disposition type', 'disposition types')]),
 					indicator: 'green',
 				});
 				frm.reload_doc();
@@ -56,7 +49,7 @@ function syncSmartLists(frm) {
 
 function promptImport(frm) {
 	if (frm.is_dirty()) {
-		frappe.msgprint(__('Save your changes first, then run import.'));
+		frappe.msgprint(__('Save your changes first.'));
 		return;
 	}
 
@@ -65,7 +58,7 @@ function promptImport(frm) {
 		fields: [
 			{
 				fieldtype: 'HTML',
-				options: `<p>${__('Brings every gun in stock in your FastBound bound book into the POS as an item, an acquisition and opening stock. Guns already imported are updated from FastBound. It runs in the background.')}</p>`,
+				options: `<p>${__('Adds every gun in stock in FastBound to the POS, with its opening stock. Guns already imported are updated.')}</p>`,
 			},
 			{
 				label: __('Aggregate By'),
@@ -73,7 +66,7 @@ function promptImport(frm) {
 				fieldtype: 'Select',
 				options: 'auto\nmodel',
 				default: 'auto',
-				description: __('Auto groups by SKU, UPC or part number first; pick model when distributor SKUs are noisy.'),
+				description: __('Auto groups by SKU, UPC or part number. Choose model if the same gun has several SKUs.'),
 			},
 			{
 				label: __('Cut-over Date'),
@@ -93,7 +86,7 @@ function promptImport(frm) {
 				label: __('Dry Run'),
 				fieldname: 'dry_run',
 				fieldtype: 'Check',
-				description: __('If checked, only count what would be imported. Nothing is written.'),
+				description: __('Counts what would be imported. Nothing is written.'),
 			},
 		],
 		primary_action_label: __('Start Import'),
@@ -169,7 +162,7 @@ function showResultDialog(stats) {
 	const table = (rows) => `<table class="table table-bordered table-sm">${
 		rows.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th>${c}</th>`)).join('')}</tr>`).join('')}</table>`;
 	const section = (title, rows) => (rows.length ? `<h5 style="margin-top:16px">${esc(title)}</h5>${table(rows)}` : '');
-	const gun = (g) => esc([g.serial, g.manufacturer, g.model].filter(Boolean).join(' · '));
+	const gun = (g) => esc([g.serial, g.manufacturer, g.model].filter(Boolean).join(', '));
 
 	const html = table(summaryRows.map(([k, v]) => [esc(k), v]))
 		+ section(__('Errors'), (stats.errors || []).map((e) => [esc(e.serial || e.fastbound_id || '?'), esc(e.error)]))

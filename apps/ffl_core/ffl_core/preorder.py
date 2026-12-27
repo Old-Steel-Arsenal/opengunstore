@@ -318,9 +318,12 @@ def create_preorder(payload: str | dict) -> dict:
 	:func:`open_payment`. The customer collects here.
 
 	Args:
-	    payload: {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?} —
-	        dict or JSON string. A serial-numbered item is one unit per line. Every item must have pre-order slots left
-	        and none on our shelves.
+	    payload: {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?,
+	        tax_exempt?, tax_certificate?, draft?} — dict or JSON string. A serial-numbered item is one
+	        unit per line. Every item must have pre-order slots left and none on our shelves. tax_exempt
+	        (kept on the customer, with the certificate's file URL) decides whether the order is taxed;
+	        without it the customer's standing exemption does. draft: the Create Order Draft it came
+	        from, deleted.
 
 	Returns:
 	    {"sales_order", "customer", "grand_total": what the order comes to with tax, "eta"}.
@@ -328,7 +331,7 @@ def create_preorder(payload: str | dict) -> dict:
 	from ffl_core import price_approval
 	from ffl_core.api._helpers import coerce_payload
 	from ffl_core.api.manual_order import (_apply_default_tax_template, _default_pos_profile, _resolve_pos_profile,
-		_store_warehouse)
+		_store_warehouse, delete_order_draft, set_customer_tax_exempt)
 
 	frappe.only_for(COUNTER_ROLES)
 	if not frappe.db.exists("Item", PREORDER_ITEM):
@@ -336,11 +339,11 @@ def create_preorder(payload: str | dict) -> dict:
 	data = coerce_payload(payload)
 	customer = str(data.get("customer") or "").strip()
 	if not customer or not frappe.db.exists("Customer", customer):
-		frappe.throw(_("Pick the buyer (Customer) for this order."))
+		frappe.throw(_("Pick the buyer for this order."))
 	profile_name = _resolve_pos_profile(str(data.get("pos_profile") or "").strip() or None) or _default_pos_profile()
 	profile = profile_name and frappe.db.get_value("POS Profile", profile_name, ["company", "warehouse"], as_dict=True)
 	if not profile:
-		frappe.throw(_("No POS Profile is configured — set one up before creating orders."))
+		frappe.throw(_("No POS Profile is set up. Add one before you create orders."))
 	company = profile.company
 	warehouse = profile.warehouse or _store_warehouse(company)
 
@@ -361,7 +364,8 @@ def create_preorder(payload: str | dict) -> dict:
 		if qty <= 0 or qty != cint(qty):
 			frappe.throw(_("Line {0}: the quantity is a whole number above 0.").format(i))
 		if line_kind(item_code) == SERIAL and qty != 1:
-			frappe.throw(_("Line {0}: a gun (or anything with a serial number) is one unit per line.").format(i))
+			frappe.throw(_("Line {0}: put each gun, or anything with a serial number, on its own line, quantity 1.").format(
+				i))
 		if rate < 0:
 			frappe.throw(_("Line {0}: the price cannot be negative.").format(i))
 		if local_stock(item_code, company) > 0:
@@ -381,6 +385,9 @@ def create_preorder(payload: str | dict) -> dict:
 		except price_approval.PriceApprovalRequired:
 			frappe.clear_last_message()   # worth nothing; the validate gate still refuses a price that needs one
 
+	if "tax_exempt" in data:   # before the order is built: its validate reads the customer's flag
+		set_customer_tax_exempt(customer, data["tax_exempt"], str(data.get("tax_certificate") or "").strip() or None)
+
 	etas = [getdate(e) for e in frappe.get_all("Item", filters={"name": ["in", [r.item_code for r in rows]]},
 		pluck=ETA_FIELD) if e]
 	eta = max(etas) if etas else None
@@ -389,6 +396,7 @@ def create_preorder(payload: str | dict) -> dict:
 	so.company = company
 	so.customer = customer
 	so.set(FLAG_FIELD, 1)
+	so.flags.ffl_no_destination = True  # collected here, so taxed here (interstate_tax)
 	so.delivery_date = eta if eta and eta >= getdate(nowdate()) else add_days(nowdate(), 7)
 	so.set_warehouse = warehouse
 	for r in rows:
@@ -398,9 +406,13 @@ def create_preorder(payload: str | dict) -> dict:
 	so.flags.ignore_permissions = True
 	so.insert()
 	so.submit()
+	so.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	notes = str(data.get("notes") or "").strip()
 	if notes:
 		so.add_comment("Comment", escape_html(notes))
+	draft = str(data.get("draft") or "").strip()
+	if draft:
+		delete_order_draft(draft)
 	return {"sales_order": so.name, "customer": so.customer, "grand_total": flt(so.grand_total),
 		"eta": str(eta) if eta else None}
 
@@ -425,13 +437,13 @@ def open_payment(sales_order: str, amount: float) -> dict:
 	frappe.only_for(COUNTER_ROLES)
 	so = _order(sales_order)
 	if so.docstatus != 1:
-		frappe.throw(_("Pre-order {0} is cancelled; it takes no payment.").format(so.name))
+		frappe.throw(_("Pre-order {0} is cancelled, so it takes no payment.").format(so.name))
 	amount = flt(amount, 2)
 	existing = deposits.open_draft(PREORDER, so.name, "deposit")
 	if existing:
 		have = deposits.draft_amount(PREORDER, existing)
 		notice = None if abs(have - amount) <= TOL else _(
-			"A payment of {0} for {1} is already open. It opens now; finish or delete it first.").format(
+			"A payment of {0} for {1} is already open. Finish or delete it first.").format(
 				_money(have, so.company), so.name)
 		return {"pos_invoice": existing, "already": True, "amount": have, "notice": notice}
 	if amount <= 0:
@@ -708,7 +720,7 @@ def assign_serial(sales_order: str, row: str, serial: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def open_pickup(sales_order: str) -> dict:
 	"""Hand an arrived pre-order over: the draft register ticket with its goods at the order's
-	prices, taxed as any sale today, and what is held coming off them (:func:`fit_release`). The
+	prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The
 	register takes the rest and the gun's 4473; the ticket's submit hands the order over.
 
 	Args:
@@ -764,25 +776,38 @@ def open_pickup(sales_order: str) -> dict:
 
 
 def fit_release(doc, method=None) -> None:
-	"""POS Invoice before_validate, after the hooks that change its tax: a hand-over's release line
-	takes off what is held for its pre-order, never more than the ticket comes to — so an exemption
-	ticked at the register, a dearer or cheaper tax rate than when the money was taken, or a line
-	taken off never leaves the ticket below zero. What it does not take off stays held (refunded
-	after). Sets the line's locked amount with it, which the locked-line gate then holds it to."""
-	from ffl_core.compliance.locked_lines import pin_row
+	"""POS Invoice before_validate, last: a hand-over keeps its order's tax exemption, and its release line
+	follows the ticket (:func:`deposits.fit_release`)."""
+	_keep_exemption(doc)
+	deposits.fit_release(PREORDER, doc)
 
-	if doc.doctype != "POS Invoice" or cint(doc.get("is_return")) or cint(doc.get("is_consolidated")):
+
+def sold_exempt(name: str) -> bool:
+	"""Whether the pre-order was taken tax-exempt: a store that taxes its orders took this one without.
+	The order says so, not the customer's record: that can have changed since."""
+	from ffl_core.compliance.interstate_tax import _default_template
+
+	order = frappe.db.get_value(DOCTYPE, name, ["company", "taxes_and_charges"], as_dict=True)
+	return bool(order and not order.taxes_and_charges and _default_template(order.company)
+		and not frappe.db.exists("Sales Taxes and Charges", {"parenttype": DOCTYPE, "parent": name}))
+
+
+def _keep_exemption(doc) -> None:
+	"""A pre-order taken tax-exempt is handed over without tax: the buyer paid it in full. On every save,
+	because the register reads the POS Profile's tax back in when it opens the ticket. The exemption is
+	the order's alone, so the ticket carries nothing else."""
+	from ffl_core.compliance.customer_tax_exempt import clear_tax_keep_freight
+
+	name = doc.get(LINK_FIELD)
+	if not is_handover(doc) or not sold_exempt(name):
 		return
-	rows = [r for r in doc.get("items") or [] if r.item_code == PREORDER_ITEM
-		and flt(r.get(LOCKED_RATE_FIELD)) < 0 and r.get(LINK_FIELD)]
-	if len(rows) != 1:
-		return   # the payment guard says what is wrong
-	row = rows[0]
-	have = held(row.get(LINK_FIELD), exclude=doc.name)
-	pin_row(row, 0)
-	doc.calculate_taxes_and_totals()
-	release = flt(min(have, max(0.0, flt(doc.grand_total))), 2)
-	pin_row(row, -release)
+	ordered = _wanted(frappe.get_all("Sales Order Item", filters={"parent": name}, fields=["item_code", "qty"]))
+	extra = [code for code, qty in _wanted(r for r in doc.items if r.item_code and r.item_code not in locked_items()).items()
+		if qty > ordered.get(code, 0)]
+	if extra:
+		frappe.throw(_("{0} was sold tax-exempt, and {1} is not on it. Ring it as a separate sale.").format(name, ", ".join(
+			escape_html(frappe.db.get_value("Item", c, "item_name") or c) for c in extra)), title=_("Not on the order"))
+	clear_tax_keep_freight(doc)
 
 
 def hand_over(name: str, invoice: str) -> None:
@@ -857,11 +882,12 @@ def refund_preorder(sales_order: str) -> dict:
 	frappe.only_for(COUNTER_ROLES)
 	so = _order(sales_order)
 	if so.docstatus != 2 and not handed_over(so):
-		frappe.throw(_("Cancel the pre-order to refund it (Cancel & refund); once handed over, what is left is refunded."))
+		frappe.throw(_("Use Cancel & refund to refund this pre-order. Once it is handed over, what is left is "
+			"refunded."))
 	refunds = _refund_all(so)
 	if not refunds and held(so.name) > TOL:
-		frappe.throw(_("{0} of {1} is on a payment line that was already returned once, and a payment line can "
-			"be returned only once at the register. Ask a manager.").format(_money(held(so.name), so.company), so.name),
+		frappe.throw(_("{0} of {1} is on a payment line that was already returned once, and the register can return "
+			"a line only once. Ask a manager.").format(_money(held(so.name), so.company), so.name),
 			title=_("Refund"))
 	return {"refunds": refunds}
 
@@ -938,9 +964,9 @@ def list_preorders(customer: str | None = None) -> list[dict]:
 		outstanding = 0.0 if cancelled or done else max(0.0, flt(flt(o.grand_total) - have, 2))
 		reason = ""
 		if cancelled:
-			reason = _("Cancelled — refund {0}").format(_money(have, o.company))
+			reason = _("Cancelled, refund {0}").format(_money(have, o.company))
 		elif done:
-			reason = _("Handed over — refund {0}").format(_money(have, o.company))
+			reason = _("Handed over, refund {0}").format(_money(have, o.company))
 		out.append({
 			"source": "preorder", "sales_order": o.name, "customer": o.customer, "customer_name": o.customer_name,
 			"posting_date": o.transaction_date, "grand_total": flt(o.grand_total), "held": have,
@@ -976,8 +1002,8 @@ def guard_payment_lines(doc, method=None) -> None:
 	row = rows[0]
 	name = row.get(LINK_FIELD)
 	if not name or not is_preorder(name):
-		frappe.throw(_("A pre-order payment line comes from its pre-order (Take payment on Pending Order), not from "
-			"the item list. Remove the line."), title=_("Pre-order payment"))
+		frappe.throw(_("Remove this line. A pre-order payment is added with Take payment on Pending Order."),
+			title=_("Pre-order payment"))
 	submitting = cint(doc.docstatus) == 1
 	# Submitting: lock the order so two payments for it are checked one after the other, and read
 	# what is held with a lock too — under REPEATABLE READ a plain read is this transaction's
@@ -1008,18 +1034,18 @@ def guard_payment_lines(doc, method=None) -> None:
 	if amount <= 0:
 		# A release: what is held coming off the hand-over ticket (open_pickup, fit_release).
 		if flt(row.qty) != 1 or locked >= 0 or abs(amount - locked) > TOL:
-			frappe.throw(_("What is held for {0} comes off its pickup ticket (Open pickup on Pending Order), with "
-				"its goods on the ticket.").format(name), title=_("Pre-order payment"))
+			frappe.throw(_("What is held for {0} comes off its pickup ticket. Use Open pickup on Pending Order.").format(
+				name), title=_("Pre-order payment"))
 		if cint(order.docstatus) != 1 or handed_over(order):
-			frappe.throw(_("Pre-order {0} is closed; nothing of it is handed over.").format(name))
+			frappe.throw(_("Pre-order {0} is closed, so nothing can be handed over.").format(name))
 		if -amount > have + TOL:
 			frappe.throw(_("Only {0} is held for {1}.").format(_money(have, doc.company), name))
 		return
 	if flt(row.qty) != 1 or locked <= 0 or abs(amount - locked) > TOL:
-		frappe.throw(_("A payment line for {0} comes from its pre-order (Take payment), one at the amount it was "
-			"made for. Remove the line and add it again.").format(name), title=_("Pre-order payment"))
+		frappe.throw(_("Remove this line and add it again with Take payment. A payment line for {0} keeps the "
+			"amount it was made for.").format(name), title=_("Pre-order payment"))
 	if cint(order.docstatus) != 1 or handed_over(order):
-		frappe.throw(_("Pre-order {0} is closed; it takes no payment.").format(name))
+		frappe.throw(_("Pre-order {0} is closed, so it takes no payment.").format(name))
 	due = flt(flt(order.grand_total) - have, 2)
 	if amount > due + TOL:
 		frappe.throw(_("Only {0} is left to pay on {1}.").format(_money(due, order.company), name),
@@ -1033,6 +1059,14 @@ def before_invoice_cancel(doc, method=None) -> None:
 		if held(name, exclude=doc.name) < -TOL:
 			frappe.throw(_("The payment on {0} has already been refunded or taken off its pickup ticket. Cancel that "
 				"one first.").format(name), title=_("Payment already used"))
+
+
+def refuse_amendment(doc, method=None) -> None:
+	"""Sales Order before_insert: a cancelled pre-order is never amended. The Desk copies its mark, but
+	the copy takes no pre-order slots, and cancelling it would give back slots it never took."""
+	if is_preorder(doc.get("amended_from")):
+		frappe.throw(_("{0} was a pre-order and cannot be amended. Take a new pre-order in Create Order.").format(
+			doc.amended_from), title=_("Pre-order"))
 
 
 def before_order_cancel(doc, method=None) -> None:
@@ -1104,7 +1138,7 @@ def require_whole_order(doc, method=None) -> None:
 	if doc.customer != order.customer:
 		frappe.throw(_("Pre-order {0} belongs to another customer.").format(name))
 	if cint(order.docstatus) != 1 or handed_over(order):
-		frappe.throw(_("Pre-order {0} is closed; nothing of it is handed over.").format(name))
+		frappe.throw(_("Pre-order {0} is closed, so nothing can be handed over.").format(name))
 	want = _wanted(frappe.get_all("Sales Order Item", filters={"parent": name}, fields=["item_code", "qty"]))
 	have: dict[str, float] = {}
 	for r in doc.items:
@@ -1112,7 +1146,7 @@ def require_whole_order(doc, method=None) -> None:
 			have[r.item_code] = have.get(r.item_code, 0) + flt(r.qty)
 	missing = [code for code, qty in want.items() if have.get(code, 0) < qty]
 	if missing:
-		frappe.throw(_("Hand everything on {0} over on this ticket. Missing: {1}.").format(name, ", ".join(
+		frappe.throw(_("Hand over everything on {0} on this ticket. Missing: {1}.").format(name, ", ".join(
 			escape_html(frappe.db.get_value("Item", c, "item_name") or c) for c in missing)), title=_("Pre-order"))
 
 
@@ -1167,7 +1201,7 @@ def refuse_reserved_units(doc, method=None) -> None:
 			continue
 		free = shelf_qty(item_code, doc.company) - others
 		if qty > free + TOL:
-			short.append(_("{0}: selling {1}, only {2} free — the rest is put by for pre-orders.").format(
+			short.append(_("{0}: selling {1}, only {2} free. The rest is put by for pre-orders.").format(
 				escape_html(item_code), f"{qty:g}", f"{max(free, 0):g}"))
 	if short:
 		frappe.throw("<br>".join(short), title=_("Put by for a pre-order"))
@@ -1180,5 +1214,5 @@ def refuse_billing_outside_handover(doc, method=None) -> None:
 	names = {r.get("sales_order") or r.get("against_sales_order") for r in doc.get("items") or []}
 	for name in sorted(n for n in names if n):
 		if is_preorder(name):
-			frappe.throw(_("{0} is a pre-order. Hand it over from Pending Order (Open pickup): the register bills it "
-				"there and takes off what is held.").format(name), title=_("Pre-order"))
+			frappe.throw(_("{0} is a pre-order. Hand it over with Open pickup on Pending Order, and what is held "
+				"comes off the bill.").format(name), title=_("Pre-order"))

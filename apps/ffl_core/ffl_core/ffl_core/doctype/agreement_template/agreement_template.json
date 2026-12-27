@@ -34,7 +34,7 @@
    "options": "Per customer\nEach firearm sold\nPer document",
    "default": "Per customer",
    "in_list_view": 1,
-   "description": "Per document agreements are signed from a record, such as a gunsmith work order, and never asked for at a sale."
+   "description": "A Per document agreement is signed on a record, such as a gunsmith work order, never at a sale."
   },
   {
    "fieldname": "valid_days",
@@ -42,7 +42,7 @@
    "label": "Valid For (Days)",
    "default": "0",
    "non_negative": 1,
-   "description": "0 = never expires.",
+   "description": "0 never expires.",
    "depends_on": "eval:doc.scope=='Per customer'"
   },
   {
@@ -67,7 +67,7 @@
    "default": "1",
    "read_only": 1,
    "in_list_view": 1,
-   "description": "Goes up when the text is edited after someone has signed it; signed copies keep the text they signed."
+   "description": "Copies already signed keep the text they signed."
   },
   {
    "fieldname": "column_break_settings",
@@ -80,7 +80,7 @@
    "options": "Optional\nRequired by item\nRequired for every sale",
    "default": "Required by item",
    "in_list_view": 1,
-   "description": "Required by item applies to a counter sale of an Item or Item Group that names this agreement. Required for every sale blocks every counter sale until it is signed, so a walk-in sale needs a named customer. An FFL dealer signs neither."
+   "description": "With Required for every sale, a walk-in sale needs a named customer. FFL dealers never sign."
   },
   {
    "fieldname": "show_on_counter_panel",
@@ -96,26 +96,25 @@
   },
   {
    "fieldname": "section_body",
-   "fieldtype": "Section Break",
-   "label": "Text"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "body",
    "fieldtype": "Text Editor",
    "label": "Agreement Text",
    "reqd": 1,
-   "description": "Placeholders: {{ customer_name }}, {{ first_name }}, {{ date }}, {{ store_name }}, {{ store_address }}, {{ valid_days }}; for a firearm agreement also {{ item_name }}, {{ manufacturer }}, {{ model }}, {{ caliber }}, {{ serial_no }}, {{ price }}, or {{ firearms }} for a table of the guns."
+   "description": "Placeholders: {{ customer_name }}, {{ first_name }}, {{ date }}, {{ store_name }}, {{ store_address }}, {{ valid_days }}. For a gun: {{ item_name }}, {{ manufacturer }}, {{ model }}, {{ caliber }}, {{ serial_no }}, {{ price }}, or {{ firearms }} for a table of the guns."
   },
   {
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "Staff Notes",
-   "description": "When the counter should ask for it. Never shown to the customer."
+   "description": "Never shown to the customer."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 19:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Agreement Template",

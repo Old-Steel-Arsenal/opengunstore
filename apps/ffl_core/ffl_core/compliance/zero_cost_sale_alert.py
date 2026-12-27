@@ -92,11 +92,8 @@ def warn_on_unpriced_firearm_sale(doc, method: str | None = None) -> None:
         for serial in dict.fromkeys(unpriced)
     )
     frappe.msgprint(
-        _("{0} no recorded acquisition cost, so this sale will show ~100% "
-          "margin until it is corrected. The sale is NOT blocked — finish the "
-          "customer first, then open the gun and use <b>Correct Cost</b>: {1}"
-          ).format(
-            _("These guns have") if len(unpriced) > 1 else _("This gun has"), links),
+        _("No cost is on file for {0}, so this sale shows about 100% margin. Finish the sale, then open the "
+          "gun and click <b>Correct Cost</b>.").format(links),
         title=_("Gun sold with no recorded cost"),
         indicator="orange",
     )

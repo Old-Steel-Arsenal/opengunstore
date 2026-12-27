@@ -26,22 +26,22 @@
 		listCards(name).then((out) => {
 			if (frm.doc.name !== name || !out.cards.length) return;
 			const rows = out.cards.map((c) => `<tr>
-				<td>${esc(c.card_summary || c.name)}${c.is_default ? ` <span class="indicator-pill green">${esc(__('Default'))}</span>` : ''}</td>
+				<td>${esc(c.card_summary || c.name)}${c.is_default ? `, ${esc(__('default'))}` : ''}</td>
 				<td class="text-muted">${esc(expiry(c.card_expiry))}</td>
-				<td class="text-muted">${esc(__('Saved {0}', [frappe.datetime.str_to_user(c.saved_on)]))}</td>
-				<td class="text-right">${out.can_manage ? `<button class="btn btn-xs btn-default" data-card="${esc(c.name)}">${esc(__('Remove'))}</button>` : ''}</td></tr>`).join('');
+				<td class="text-muted">${esc(__('Saved {0}', [frappe.datetime.str_to_user(String(c.saved_on || '').slice(0, 10))]))}</td>
+				<td class="text-right">${out.can_manage ? `<button class="btn btn-xs btn-default" data-card="${esc(c.name)}" data-label="${esc(c.card_summary || c.name)}">${esc(__('Remove'))}</button>` : ''}</td></tr>`).join('');
 			const $block = $(`<div class="ffl-saved-cards" style="margin-top:12px">
 				<div class="text-muted small" style="margin-bottom:4px">${esc(__('Saved cards'))}</div>
 				<table class="table table-sm"><tbody>${rows}</tbody></table></div>`);
 			$anchor.siblings('.ffl-saved-cards').remove();
 			$anchor.after($block);
-			$block.find('[data-card]').on('click', (e) => removeCard(frm, $(e.currentTarget).attr('data-card')));
+			$block.find('[data-card]').on('click', (e) => removeCard(frm, e.currentTarget.dataset));
 		}, () => { /* nothing to show */ });
 	}
 
-	function removeCard(frm, card) {
+	function removeCard(frm, { card, label }) {
 		const d = new frappe.ui.Dialog({
-			title: __('Remove saved card'),
+			title: __('Remove {0}', [esc(label)]),
 			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 }],
 			primary_action_label: __('Remove'),
 			primary_action: (v) => frappe.call({

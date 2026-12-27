@@ -670,7 +670,7 @@ class StageUpgrade(Installed):
 		self.assertEqual(row.job_state, "Failed")
 		self.assertTrue(row.job_message.startswith("Upgrade failed while updating the database: Traceback"), row.job_message)
 		self.assertIn('"Ext Uptest Plan" cannot be renamed', row.job_message.splitlines()[0], "one line: the card shows the first")
-		self.assertIn(f"Backup: {backup} — docs/self-hosting.md#roll-back-an-upgrade.", row.job_message)
+		self.assertIn(f"Backup: {backup} (see docs/self-hosting.md#roll-back-an-upgrade).", row.job_message)
 		self.assertTrue(Path(backup).is_file())
 		self.assertTrue((self.ext / ".previous" / APP / APP / "hooks.py").exists())
 		self.assertEqual((self.entry()["upgrade"]["state"], self.entry()["upgrade"]["migrate"]), ("failed", "started"))
@@ -688,7 +688,7 @@ class StageUpgrade(Installed):
 		row = self.row()
 		self.assertEqual(row.job_state, "Failed")
 		self.assertEqual(row.job_message, "Upgrade failed before the database was updated: backend never finished its extension replay (600 s). "
-			f"Backup: {self.entry()['backup']} — docs/self-hosting.md#roll-back-an-upgrade.")
+			f"Backup: {self.entry()['backup']} (see docs/self-hosting.md#roll-back-an-upgrade).")
 		self.assertEqual((self.entry()["upgrade"]["state"], self.entry()["upgrade"]["migrate"]), ("failed", "not_started"))
 		self.assertIsNone(sideload.pending_request())
 		self.assertEqual(sideload.last_done()["message"], row.job_message)
@@ -778,7 +778,7 @@ class Busy(Installed):
 		self.assertIn(APP, registry.reset_stale_jobs())
 		row = self.row()
 		self.assertEqual(row.job_state, "Failed")
-		self.assertIn(f"Backup: {self.entry()['backup']} — docs/self-hosting.md", row.job_message)
+		self.assertIn(f"Backup: {self.entry()['backup']} (see docs/self-hosting.md", row.job_message)
 		self.assertEqual(self.entry()["upgrade"]["state"], "failed", "recorded: rolled back before the id is uploaded again")
 		self.assertIsNone(sideload.pending_request())
 		self.assertFalse(sideload.last_done()["ok"])
@@ -790,7 +790,7 @@ class Busy(Installed):
 		msg = self.row().job_message
 		self.assertIn("upgrade never finished", msg)
 		self.assertNotIn("ext-agent", msg, "after the sweep only a rollback is left — no timer to check")
-		self.assertIn(f"The database was not updated. Ask your developer to roll it back. Backup: {self.entry()['backup']} — docs/self-hosting.md#roll-back-an-upgrade.", msg)
+		self.assertIn(f"The database was not updated. Ask your developer to roll it back. Backup: {self.entry()['backup']} (see docs/self-hosting.md#roll-back-an-upgrade).", msg)
 		self.assertNotIn("finish it", msg)
 		self.assertEqual(self.entry()["upgrade"]["state"], "failed")
 
@@ -966,13 +966,13 @@ class Pipeline(Installed):
 		registry.reset_stale_jobs()
 		msg = self.row().job_message
 		self.assertIn("interrupted while the new code was being put in place", msg)
-		self.assertIn(f"Backup: {backup} — docs/self-hosting.md#roll-back-an-upgrade.", msg, "not the install message, and the backup is not lost")
+		self.assertIn(f"Backup: {backup} (see docs/self-hosting.md#roll-back-an-upgrade).", msg, "not the install message, and the backup is not lost")
 		up = sideload.inspect(self.upload_version("0.3.0"))["upgrade"]
 		self.assertFalse(up["allowed"])
 		self.assertIn("stopped half-way", up["reason"])
 		with patch.object(frappe.db, "rollback"), self.assertRaises(RuntimeError):
 			sideload.stage_upgrade(self.upload_version("0.3.0"), APP, "Administrator")     # a job queued before: its card still names the backup
-		self.assertTrue(self.row().job_message.endswith(f"An earlier upgrade of {APP} stopped half-way. Backup: {backup} — docs/self-hosting.md#roll-back-an-upgrade."),
+		self.assertTrue(self.row().job_message.endswith(f"An earlier upgrade of {APP} stopped half-way. Backup: {backup} (see docs/self-hosting.md#roll-back-an-upgrade)."),
 			self.row().job_message)
 
 
@@ -1000,7 +1000,7 @@ class RollbackPoint(Installed):
 		backup = str(next(self.backups.iterdir()))
 		msg = self.row().job_message
 		self.assertTrue(msg.startswith("Upgrade failed: "), msg)
-		self.assertIn(f"Putting the previous version back failed too — see Error Log. Backup: {backup} — docs/self-hosting.md#roll-back-an-upgrade.", msg)
+		self.assertIn(f"Putting the previous version back failed too. See the Error Log. Backup: {backup} (see docs/self-hosting.md#roll-back-an-upgrade).", msg)
 		self.assertNotIn("still in place", msg)
 		self.assertTrue((self.ext / ".previous" / f"{APP}.intent.json").exists())
 		self.assertIn("stopped half-way", sideload.inspect(self.upload_version("0.3.0"))["upgrade"]["reason"])
@@ -1215,7 +1215,7 @@ class MigrateRecord(Installed):
 			self.assertFalse(sideload.finish_upgrade(APP, 1, "")["ok"])
 		self.assertEqual((self.entry()["upgrade"]["state"], self.entry()["upgrade"]["migrate"]), ("failed", "succeeded"))
 		self.assertEqual(self.row().job_message, "Upgrade failed after the database was updated (nothing to roll back; finishing it was not recorded): "
-			f"db went away. Ask your developer to finish it. Backup: {self.entry()['backup']} — docs/self-hosting.md#roll-back-an-upgrade.")
+			f"db went away. Ask your developer to finish it. Backup: {self.entry()['backup']} (see docs/self-hosting.md#roll-back-an-upgrade).")
 		self.roll_back(("none", "staged / failed", "succeeded"))
 		self.assertTrue(sideload.finish_upgrade(APP, 1, "")["ok"], "the guide 'no record of the success': run it again")
 		self.assertEqual((self.row().job_state, self.row().version, self.entry()["upgrade"]["state"]), ("Idle", "0.2.0", "done"))
@@ -1234,7 +1234,7 @@ class MigrateRecord(Installed):
 		row = self.row()
 		self.assertEqual((row.job_state, row.version), ("Failed", "0.1.0"))
 		self.assertEqual(row.job_message, "Upgrade failed while updating the database: the migrate ran ext_uptest 0.1.0, not 0.2.0. "
-			f"Backup: {self.entry()['backup']} — docs/self-hosting.md#roll-back-an-upgrade.")
+			f"Backup: {self.entry()['backup']} (see docs/self-hosting.md#roll-back-an-upgrade).")
 		self.assertEqual(out["error"], row.job_message)
 		self.assertEqual(sideload.pending_request(), request, "the request is not taken")
 		self.assertEqual(sideload.last_done()["message"], "installed", "nor answered")
@@ -1304,7 +1304,7 @@ class RollbackDecision(Installed):
 		self.assertEqual(self.entry()["upgrade"]["state"], "failed")
 		msg = self.row().job_message
 		self.assertIn("The database was updated; only finishing the upgrade was not recorded. Ask your developer to finish it. "
-			f"Backup: {self.entry()['backup']} — docs/self-hosting.md#roll-back-an-upgrade.", msg)
+			f"Backup: {self.entry()['backup']} (see docs/self-hosting.md#roll-back-an-upgrade).", msg)
 		self.assertNotIn("roll it back", msg, "review-pipeline r1 minor: a restore would lose the documents written since the backup")
 		self.roll_back(("none", "staged / failed", "succeeded"))
 

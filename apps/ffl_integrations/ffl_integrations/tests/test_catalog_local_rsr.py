@@ -394,6 +394,17 @@ class TestRsrClassParity(unittest.TestCase):
 		for dept, title, ffl, klass in RECEIVER_TITLED:
 			self._check(dept, title, (ffl, klass))
 
+	def test_a_lower_sold_with_parts_is_a_firearm_and_parts_for_a_lower_are_not(self):
+		for title in ("ACME AM15 COMPLETE LOWER W/BUFFER TUBE", "ACME AR15 COMPLETE LOWER WITH BUFFER KIT",
+				"ACME M4E1 STRIPPED LOWER RECEIVER W/ LOWER PARTS KIT", "ACME M4E1 UPPER/LOWER RECEIVER SET",
+				"ACME AR15 LOWER RCVR W/ EXTENSION"):
+			self._check("41", title, (True, "Other Firearm"))
+		self._check("42", "ACME AR15 SBR LOWER RECEIVER W/ BUFFER", (True, "NFA"))
+		for title in ("ACME COMPLETE LOWER PARTS KIT", "ACME LOWER RECEIVER EXTENSION KIT",
+				"ACME LOWER RECEIVER VISE BLOCK", "ACME COMPLETE LOWER BUFFER TUBE ASSEMBLY",
+				"ACME COMPLETE UPPER W/ BUFFER", "ACME LOWER PARTS KIT"):
+			self._check("41", title, (True, "Gun Parts"))
+
 	def test_the_data_service_rsr_product_class_cases(self):
 		for dept, title, ffl, klass in PRODUCT_CLASS_CASES:
 			self._check(dept, title, (ffl, klass))

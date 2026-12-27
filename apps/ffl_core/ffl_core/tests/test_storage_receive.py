@@ -11,6 +11,7 @@ from frappe.utils import flt
 from ffl_core import storage
 from ffl_core.api import firearm_intake, trade_in
 from ffl_core.api.receive_goods import create_receive
+from ffl_core.tests.test_firearm_intake import book_intake
 from ffl_core.tests.test_receive_goods import ReceiveGoodsFixtures
 from ffl_core.tests.test_storage import StorageFixtures
 
@@ -69,7 +70,7 @@ class ReceiveAndStorage(ReceiveGoodsFixtures, StorageFixtures):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._payload(items=[
 				{"item_code": "RG-AMMO", "qty": 2, "rate": 1, "storage_location": a}]))
-		self.assertIn("single-firearm slot", str(ctx.exception))
+		self.assertIn("holds one firearm", str(ctx.exception))
 		s1, s2 = self.serial(2)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._payload(items=[self.gun_line(
@@ -114,7 +115,7 @@ class IntakeAndTradeIn(StorageFixtures):
 	def test_an_intake_puts_the_gun_in_the_chosen_slot(self):
 		a, = self.slots(1)
 		sn = f"INTK-{self.tag}"
-		firearm_intake.create_intake(self.intake_payload(sn, storage_location=a))
+		book_intake(self.intake_payload(sn, storage_location=a))
 		self.assertEqual(self.where(sn), a)
 
 	def test_a_taken_slot_refuses_an_intake_up_front(self):
@@ -128,7 +129,7 @@ class IntakeAndTradeIn(StorageFixtures):
 	def test_a_deferred_trade_in_parks_the_location_and_books_it_at_checkout(self):
 		a, = self.slots(1)
 		sn = f"TI-{self.tag}"
-		res = firearm_intake.create_intake(self.intake_payload(sn, storage_location=a), defer_booking=True)
+		res = firearm_intake.create_intake(self.intake_payload(sn, storage_location=a))
 		self.assertIsNone(frappe.db.get_value("Serial No", sn, "name"))  # not booked yet
 		parked = json.loads(frappe.db.get_value("FFL Acquisition", res["acquisition"], "pending_intake_payload"))
 		self.assertEqual(parked["storage_location"], a)
@@ -138,7 +139,7 @@ class IntakeAndTradeIn(StorageFixtures):
 	def test_a_slot_taken_before_checkout_never_fails_the_checkout(self):
 		a, = self.slots(1)
 		sn = f"TI2-{self.tag}"
-		res = firearm_intake.create_intake(self.intake_payload(sn, storage_location=a), defer_booking=True)
+		res = firearm_intake.create_intake(self.intake_payload(sn, storage_location=a))
 		storage.assign_serial(self.gun(), a)  # someone fills the slot meanwhile
 		out = firearm_intake.complete_intake(res["acquisition"])
 		self.assertTrue(out["booked"])

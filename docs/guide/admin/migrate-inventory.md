@@ -62,9 +62,9 @@ Put each product on one line. Two lines with the same UPC are both refused; add 
 
 1. Attach the file under **CSV File**.
 2. Pick the **Warehouse** the stock goes into and the **Cut-over Date**.
-3. Click **Preview**. Nothing is written. Each row is shown as an existing item, a new item from a distributor catalog, a new item from your file, skipped, or an error.
+3. Click **Preview**. Nothing is written. The page counts existing items, items from a distributor catalog, new items, skipped rows and errors, with the units and the total at cost. Under that, it lists each skipped or refused row and its problem.
 4. Fix the errors in your file and preview again until the count and the total at cost match your old system's inventory value.
-5. Click the import button, which shows how many rows will come in, and confirm. The import runs in the background, and the page shows the result when it finishes.
+5. Click the import button, for example **Import 51 rows**, and confirm. It shows only while the file, the warehouse and the date are the ones you previewed. The import runs in the background, and the page shows the result when it finishes.
 
 Click **Download Report** to keep the row-by-row result.
 

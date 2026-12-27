@@ -85,6 +85,6 @@ The zip root is the app root (`pyproject.toml` next to `acme_hello/`). `git arch
 
 ## 5. Install
 
-On **Settings → Extensions → Upload** the manager (a user with the System Manager role) chooses the zip (or enters the Git address and tag), reads the review card and its permission chips, and types `acme_hello` to confirm. The code is staged, the store's server loads it while the POS keeps working, and the extension is installed and switched on ([Lifecycle](lifecycle.md)).
+On **Settings → Extensions → Upload** the manager (a user with the System Manager role) chooses the zip (or enters the Git address and tag), reads the review card and its permissions, and types `acme_hello` to confirm. The code is staged, the store's server loads it while the POS keeps working, and the extension is installed and switched on ([Lifecycle](lifecycle.md)).
 
 For the next version, follow the [Release checklist](release.md). Once the repository has a `v*` tag, `make ext-test` stops when the version is more than one step after the last tag, or when more than one release note is newer than it.

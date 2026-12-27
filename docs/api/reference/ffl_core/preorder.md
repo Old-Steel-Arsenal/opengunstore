@@ -22,7 +22,7 @@ back on the shelf), or a first one when none has arrived for it.
 
 **Returns:** {"serial": the gun now put by, "was": the one it had or None}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:663`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:675`</sub>
 
 ## `cancel_preorder`
 
@@ -42,7 +42,7 @@ way it was paid. The register checks the returns out.
 
 **Returns:** {"cancelled": True, "refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:815`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:840`</sub>
 
 ## `create_preorder`
 
@@ -57,7 +57,7 @@ from the items' pre-order counts. No invoice and no money yet — payments go th
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
-| `payload` | str | dict | yes | — | {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?} — dict or JSON string. A serial-numbered item is one unit per line. Every item must have pre-order slots left and none on our shelves. |
+| `payload` | str | dict | yes | — | {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?, tax_exempt?, tax_certificate?, draft?} — dict or JSON string. A serial-numbered item is one unit per line. Every item must have pre-order slots left and none on our shelves. tax_exempt (kept on the customer, with the certificate's file URL) decides whether the order is taxed; without it the customer's standing exemption does. draft: the Create Order Draft it came from, deleted. |
 
 **Returns:** {"sales_order", "customer", "grand_total": what the order comes to with tax, "eta"}.
 
@@ -80,7 +80,7 @@ pay back (``blocked``).
 
 **Returns:** [{"source": "preorder", "sales_order", "customer", "customer_name", "posting_date", "grand_total", "held", "outstanding_amount", "paid", "cancelled", "handed_over", "ready", "eta", "items": [{"row", "item_code", "item_name", "qty", "serial", "reserved", "kind", "ready"}], "drafts": {"payment", "pickup", "refunds": [...]}, "stage", "blocked_reason", "age_days", "overdue"}].
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:887`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:913`</sub>
 
 ## `open_payment`
 
@@ -99,7 +99,7 @@ tender). One open payment draft per order: a second call returns the one already
 
 **Returns:** {"pos_invoice", "already": bool, "amount": the draft's payment amount, "notice": for a draft already open at another amount, the sentence that says so (shown before it opens), else None}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:412`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:424`</sub>
 
 ## `open_pickup`
 
@@ -109,7 +109,7 @@ tender). One open payment draft per order: a second call returns the one already
 
 Hand an arrived pre-order over: the draft register ticket with its goods at the order's
 
-prices, taxed as any sale today, and what is held coming off them (:func:`fit_release`). The
+prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The
 register takes the rest and the gun's 4473; the ticket's submit hands the order over.
 
 | arg | type | required | default | description |
@@ -118,7 +118,7 @@ register takes the rest and the gun's 4473; the ticket's submit hands the order 
 
 **Returns:** {"pos_invoice", "already": bool (the ticket was open already)}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:709`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:721`</sub>
 
 ## `preorder_options`
 
@@ -155,7 +155,7 @@ for less than was paid — the open ones, or new ones for every payment not retu
 
 **Returns:** {"refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:847`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:872`</sub>
 
 ## `serial_choices`
 
@@ -173,4 +173,4 @@ and every other of the same item on our shelf that nothing holds.
 
 **Returns:** {"lines": [{"row", "item_code", "item_name", "serial", "choices": [serial, ...]}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:633`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:645`</sub>

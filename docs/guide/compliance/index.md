@@ -26,7 +26,7 @@ Completing and filing the 4473, running the background check, keeping the bound 
 
 ## Where you see it
 
-The [Dashboard](../start/dashboard.md) is the morning view. Three blocks are compliance: **Open 4473s**, **Waiting on pickup** and **A&D**. The bell rings for each NICS result and for a record FastBound refused for good.
+The [Dashboard](../start/dashboard.md) is the morning view. Three blocks are compliance: **Open 4473s**, **Transfers waiting on pickup** and **A&D**. The bell rings for a NICS Proceed, Delayed or Denied and for a record FastBound refused for good.
 
 In the sidebar, the **Compliance** group holds **4473 records**, **Acquisitions**, **Dispositions**, **Transfer pickups** and **Firearms in stock**. A counter account with the Sales User role opens 4473 records, Acquisitions and Transfer pickups. Dispositions and Firearms in stock open for Stock User, Stock Manager and System Manager only.
 

@@ -17,6 +17,7 @@ client are imported lazily inside the methods that actually reach out.
 """
 from __future__ import annotations
 
+from itertools import zip_longest
 from typing import Optional
 
 from ffl_integrations.distributor import lanes
@@ -47,6 +48,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 	display_name = "RSR"
 	settings_doctype = "RSR Settings"
 	max_order_lines = MAX_ORDER_SKUS
+	finds_sent_orders = True
 
 	def __init__(self, client=None):
 		# Injectable so tests never build a real RSRClient (which reads settings).
@@ -125,15 +127,26 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		return self._place(do, self._get_client())
 
 	def _place(self, do, client) -> dict:
-		from ffl_integrations.rsr.api_client import RSRConfigError
+		from ffl_integrations.rsr.api_client import RSRConfigError, RSRError
 
 		# place-order's Email is REQUIRED (StatusCode 88) — fail closed before
 		# the wire, as a config fault (self-heals once RSR Settings is filled).
 		email = (client.config.order_email or "").strip()
 		if not email:
 			raise RSRConfigError(
-				"RSR Settings: order_email is not configured — place-order "
-				"requires the shop's email (manual: StatusCode 88).")
+				"RSR Settings: Order email is not set. RSR needs it to place an order.")
+		# An error on file = it was sent before, and may have landed all the same.
+		existing = client.find_existing_order(do.name, do.account) \
+			if getattr(do, "error", None) else None
+		if existing is not None:
+			result = normalize_place_response(existing)
+			ours = {ln.get("sku") for ln in do.lines}
+			found = {ln["sku"] for ln in result["ack_lines"]}
+			# With all of ours in it, it is ours merged with another (check-combined-order).
+			if found - ours and ours - found:
+				raise RSRError(f"RSR has other goods under {do.name} ({', '.join(sorted(found - ours))}). "
+					"Ask RSR about this order before you cancel it.", terminal=True)
+			return result
 		payload = build_place_order_payload(do, email)
 		resp = client.place_order_idempotent(do.name, payload, do.account)
 		return normalize_place_response(resp)
@@ -232,8 +245,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		# not our PONum — an order that never placed has nothing to update.
 		if not (do.web_ref or "").strip():
 			frappe.throw(frappe._(
-				"Distributor Order {0} has no WebRef — the order was never "
-				"placed at RSR, so there is no FDS hold to release.").format(do_name))
+				"Distributor order {0} was never placed at RSR, so there is no hold to release.").format(do_name))
 		return self._get_client().update_order_ffl(
 			do.web_ref, ffl, account="fulfillment")
 
@@ -269,7 +281,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		if not s.api_enabled:
 			checks.append({
 				"label": "Direct Connect API", "ok": None,
-				"detail": "Direct Connect disabled in RSR Settings."})
+				"detail": "Direct Connect is disabled in RSR Settings."})
 			return {"checks": checks}
 
 		accounts = [a for a, acct in (
@@ -277,15 +289,14 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		if not accounts:
 			checks.append({
 				"label": "Direct Connect API", "ok": False,
-				"detail": "Enabled but no account number configured."})
+				"detail": "Direct Connect is on, but the account number is not set."})
 		if not (getattr(s, "order_email", "") or "").strip():
 			# Surface the place-order prerequisite at CONFIGURATION time —
 			# without this, the first missed field is discovered by a queued
 			# order landing in Error (placement fails closed on empty email).
 			checks.append({
 				"label": "Order email", "ok": False,
-				"detail": "order_email is not set — place-order requires the "
-					"shop's email and placement fails closed without it."})
+				"detail": "Order email is not set, so no order can be placed."})
 		for account in accounts:
 			label = f"Direct Connect ({account} account)"
 			try:
@@ -454,7 +465,8 @@ def normalize_place_response(resp: dict) -> dict:
 	"""RSR place-order response → generic shape the DO controller writes back.
 	Line identity is PartNum (present in live traffic even though the manual
 	only documents UPCcode); UPCcode rides along zero-padded to 13 digits, so
-	it is carried raw for provenance, never used as the match key."""
+	it is carried raw for provenance, never used as the match key.
+	``ack_qty`` None = the answer names none: an order found by check-order."""
 	resp = resp or {}
 	lines = []
 	for ln in _resp_lines(resp):
@@ -462,7 +474,8 @@ def normalize_place_response(resp: dict) -> dict:
 			"sku": str(ln.get("PartNum") or ln.get("SKU") or ln.get("Sku")
 				or ln.get("sku") or ""),
 			"upc": str(ln.get("UPCcode") or ln.get("UPC") or ""),
-			"ack_qty": int(ln.get("AckQty") or ln.get("AcceptedQty") or 0),
+			"ack_qty": int(ln.get("AckQty") or ln.get("AcceptedQty") or 0)
+				if "AckQty" in ln or "AcceptedQty" in ln else None,
 			"unit_cost": _money(ln.get("Cost") or ln.get("Price") or 0),
 			"item_status": str(ln.get("ItemStatus") or ln.get("Status") or ""),
 			"fully_filled": str(ln.get("FullyFilled") or ""),
@@ -506,14 +519,18 @@ def _invoiced_qty(ln: dict) -> int:
 
 	An invoiced row still awaiting shipment (placeholder DateShipped/TrackingNum,
 	nothing real in either) counts 0: invoiced is not shipped, and counting it
-	would complete the order before RSR has a tracking number."""
+	would complete the order before RSR has a tracking number. On a row billed on
+	several invoices, each one still awaiting its parcel is left out the same way."""
 	if _awaiting_shipment(ln):
 		return 0
 	raw = str(ln.get("Invoiced") if ln.get("Invoiced") is not None else "").strip()
-	if raw.lstrip("-").isdigit():
-		return int(raw)
 	parts = [p.strip() for p in str(ln.get("InvoiceQty") or "").split(",") if p.strip()]
-	return sum(int(p) for p in parts if p.lstrip("-").isdigit())
+	total = int(raw) if raw.lstrip("-").isdigit() \
+		else sum(int(p) for p in parts if p.lstrip("-").isdigit())
+	waiting = zip_longest(_slots(ln.get("InvoiceQty")), _slots(ln.get("DateShipped")),
+		_slots(ln.get("TrackingNum") or ln.get("Tracking")), fillvalue="")
+	return total - sum(int(qty) for qty, date, tracking in waiting if qty.isdigit()
+		and _awaiting_shipment({"DateShipped": date, "TrackingNum": tracking}))
 
 
 def normalize_order_status(resp: dict) -> dict:
@@ -581,9 +598,6 @@ def _values(value) -> list:
 
 
 def _awaiting_shipment(ln: dict) -> bool:
-	# lazy: row-level — a two-invoice row with one parcel out counts all of
-	# Invoiced as shipped; pair InvoiceQty with DateShipped per invoice if RSR
-	# ever splits a line across invoices.
 	tracking = ln.get("TrackingNum") or ln.get("Tracking")
 	raw = _csv(ln.get("DateShipped")) + _csv(tracking)
 	return (any(v.upper() in RSR_PLACEHOLDERS for v in raw)

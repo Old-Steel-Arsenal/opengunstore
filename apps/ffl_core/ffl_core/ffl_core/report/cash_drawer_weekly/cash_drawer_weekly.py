@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, getdate
+from frappe.utils import add_days, date_diff, flt, formatdate, getdate
 
 from ffl_core import cash_drawer as cd
 
@@ -47,38 +47,40 @@ _DETAIL = {"trade_in_payout": "payout", "goods_payout": "payout"}
 
 
 def _columns() -> list[dict]:
-	cols = [{"fieldname": "day", "label": _("Day"), "fieldtype": "Data", "width": 110},
-		{"fieldname": "opening", "label": _("Opening (books)"), "fieldtype": "Currency", "width": 120}]
+	cols = [{"fieldname": "day", "label": _("Day"), "fieldtype": "Data", "width": 340},
+		# What the report is opened for, before the movements that explain it.
+		{"fieldname": "expected", "label": _("Expected"), "fieldtype": "Currency", "width": 110},
+		{"fieldname": "counted", "label": _("Counted"), "fieldtype": "Currency", "width": 110},
+		{"fieldname": "variance", "label": _("Difference"), "fieldtype": "Currency", "width": 110},
+		{"fieldname": "opening", "label": _("Opening (books)"), "fieldtype": "Currency", "width": 150}]
 	for field, label, _kinds in _MONEY:
-		cols.append({"fieldname": field, "label": _(label), "fieldtype": "Currency", "width": 110})
+		cols.append({"fieldname": field, "label": _(label), "fieldtype": "Currency", "width": 35 + 8 * len(label)})
 		if field == "cash_payments":
-			cols.append({"fieldname": "receipt_docs", "label": _("Receipt vouchers"), "fieldtype": "Data", "width": 180})
+			cols.append({"fieldname": "receipt_docs", "label": _("Receipt vouchers"), "fieldtype": "Data", "width": 210})
 		elif field == "refunds":
-			cols.append({"fieldname": "refund_docs", "label": _("Refund vouchers"), "fieldtype": "Data", "width": 160})
+			cols.append({"fieldname": "refund_docs", "label": _("Refund vouchers"), "fieldtype": "Data", "width": 210})
 		elif field == "payouts":
 			cols.append({"fieldname": "payout_detail", "label": _("Seller payments (acquisition or receipt, serial, seller)"),
-				"fieldtype": "Data", "width": 240})
+				"fieldtype": "Data", "width": 450})
 		elif field == "deposits":
-			cols.append({"fieldname": "deposit_detail", "label": _("Deposit reference"), "fieldtype": "Data", "width": 140})
+			cols.append({"fieldname": "deposit_detail", "label": _("Deposit reference"), "fieldtype": "Data", "width": 170})
 		elif field == "from_bank":
-			cols.append({"fieldname": "from_bank_detail", "label": _("Withdrawal reference"), "fieldtype": "Data", "width": 140})
+			cols.append({"fieldname": "from_bank_detail", "label": _("Withdrawal reference"), "fieldtype": "Data", "width": 210})
 		elif field == "owner":
 			cols.append({"fieldname": "owner_detail", "label": _("Taken by"), "fieldtype": "Data", "width": 140})
 		elif field == "expenses":
 			cols.append({"fieldname": "expense_detail", "label": _("Expenses (account, memo, receipt)"),
-				"fieldtype": "Data", "width": 260})
+				"fieldtype": "Data", "width": 400})
 	cols += [
-		{"fieldname": "closing_gl", "label": _("Closing (books)"), "fieldtype": "Currency", "width": 120},
-		{"fieldname": "expected", "label": _("Expected"), "fieldtype": "Currency", "width": 110},
-		{"fieldname": "counted", "label": _("Counted"), "fieldtype": "Currency", "width": 110},
-		{"fieldname": "variance", "label": _("Difference"), "fieldtype": "Currency", "width": 110},
-		{"fieldname": "variance_je", "label": _("Difference entry"), "fieldtype": "Link", "options": "Journal Entry", "width": 140},
-		{"fieldname": "reason", "label": _("Reason"), "fieldtype": "Data", "width": 200},
+		{"fieldname": "closing_gl", "label": _("Closing (books)"), "fieldtype": "Currency", "width": 150},
+		{"fieldname": "variance_je", "label": _("Difference entry"), "fieldtype": "Link", "options": "Journal Entry", "width": 190},
+		{"fieldname": "reason", "label": _("Reason"), "fieldtype": "Data", "width": 400},
 		{"fieldname": "counted_flag", "label": _("Counted?"), "fieldtype": "Data", "width": 220},
-		{"fieldname": "counted_by", "label": _("Counted by / at"), "fieldtype": "Data", "width": 200},
-		{"fieldname": "note", "label": _("Note"), "fieldtype": "Data", "width": 360},
+		{"fieldname": "counted_by", "label": _("Counted by / at"), "fieldtype": "Data", "width": 260},
+		{"fieldname": "note", "label": _("Note"), "fieldtype": "Data", "width": 640},
 	]
-	return cols
+	# Set here, because the table guesses from the first line, where a text column can be blank.
+	return [{**c, "align": "right" if c["fieldtype"] == "Currency" else "left"} for c in cols]
 
 
 def _seller_names(acquisitions: set[str]) -> dict[str, str]:
@@ -155,7 +157,7 @@ def execute(filters=None):
 					out["note"] = _("First count: the books were set to the drawer.")
 					later = [r for r in by_day.get(key, []) if r.kind == "cutoff_trueup"]
 					if later:
-						out["note"] += " " + _("History later re-measured by {0} ({1}).").format(
+						out["note"] += " " + _("Later corrected by {0} ({1}).").format(
 							cd._fmt(sum(r.amount for r in later)), ", ".join(r.voucher_no for r in later))
 				elif abs(flt(close.variance)) >= threshold:
 					out["flagged"] = 1
@@ -180,18 +182,17 @@ def execute(filters=None):
 
 	ledger_movement = cd.ledger_sum(company, account, from_date=from_date, to_date=to_date)
 	rows_out.append({"day": _("Daily lines add up to"), "row_kind": "check", "closing_gl": day_sum})
-	rows_out.append({"day": _("Cash ledger movement"), "row_kind": "check", "closing_gl": ledger_movement,
-		"note": _("The Cash account over the same dates.")})
+	rows_out.append({"day": _("Cash ledger movement"), "row_kind": "check", "closing_gl": ledger_movement})
 	rows_out.append({"day": _("Difference"), "row_kind": "check", "closing_gl": flt(day_sum - ledger_movement, 2),
 		"note": _("Must be 0.00.")})
 	end_balance = cd.ledger_sum(company, account, to_date=to_date)
 	last = closes.get(str(to_date))
-	rows_out.append({"day": _("Books at the end of {0}").format(to_date), "row_kind": "check", "closing_gl": end_balance})
+	rows_out.append({"day": _("Books at the end of {0}").format(formatdate(to_date)), "row_kind": "check", "closing_gl": end_balance})
 	# A correction to the days before the first count that the next count has not booked yet: in every balance after
 	# the day it is dated, never in the drawer.
 	history = cd.history_change(company, account)
 	if abs(history) >= 0.005:
-		rows_out.append({"day": _("History changed after the first count, not yet booked"), "row_kind": "check",
+		rows_out.append({"day": _("History changed, not yet booked"), "row_kind": "check",
 			"closing_gl": history, "note": _("Booked to the first count at the next count.")})
 	if last and last.is_counted:
 		rows_out.append({"day": _("Counted on {0}").format(to_date), "row_kind": "check", "closing_gl": last.counted})
@@ -199,7 +200,7 @@ def execute(filters=None):
 			"note": _("Must be 0.00 unless cash moved after the count, or register sales are still being posted.")})
 	else:
 		rows_out.append({"day": _("Last day not counted"), "row_kind": "note",
-			"note": _("The books are compared with a count only for a counted day.")})
+			"note": _("No count to compare the books with.")})
 	unclassified = [r for r in rows if r.kind == "unclassified"]
 	if unclassified:
 		for r in unclassified:

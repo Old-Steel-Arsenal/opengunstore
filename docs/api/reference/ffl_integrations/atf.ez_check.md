@@ -19,11 +19,11 @@ button on the ATF FFL Record list view to seed a new row in one click.
 |---|---|---|---|---|
 | `ffl_number` | string | yes | — | FFL number (separators tolerated; loose format check). |
 
-**Returns:** {ok, found, status, name, licensee_name, licensee_dba, license_type, expiry_date, address, street, street2, city, state, zip}.
+**Returns:** {ok, found, status, error, name, licensee_name, licensee_dba, license_type, expiry_date, address, street, street2, city, state, zip}. ``error`` is why the ATF could not be asked, else None: status is then "Failed" and the rest is the library's copy.
 
 **Raises:** ValidationError: The number is missing, malformed, or the provider returns NotFound.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:124`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:165`</sub>
 
 ## `re_verify_all`
 
@@ -38,6 +38,14 @@ derivation, address column persistence) so existing rows are filled in
 without manual clicks. Skips gracefully when a row no longer exists
 upstream.
 
-**Returns:** {updated, not_found, failed, total, errors: ["<record>: <error>", ...]}. not_found counts rows EZ Check did not list (C&R records are left as entered; a dealer's expiry is voided).
+One live lookup per record outlasts a web request, so a call over the web
+queues the run, one at a time. When it ends, whoever started it gets a
+notification with the counts and each record that got no answer; a record's
+live_verified_at is when it was last answered. Called from bench or code it
+runs at once.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:90`</sub>
+**Returns:** Over the web {queued, total}: queued is false while an earlier run is still waiting or going. From bench or code {updated, not_found, failed, total, errors: ["<record>: <error>", ...]}: not_found counts rows EZ Check did not list (C&R records are left as entered; a dealer's expiry is voided); failed includes rows the provider gave no answer for.
+
+**Permissions:** System Manager.
+
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:98`</sub>

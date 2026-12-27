@@ -319,6 +319,7 @@ class TestRecaptureFflIfEmpty(FrappeTestCase):
 
 
 _INTAKE = patch("ffl_woo_sync.woocommerce.webhook.intake_customer", return_value=None)
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
 
 
 def setUpModule():
@@ -326,10 +327,14 @@ def setUpModule():
 	# of frappe.db.get_value / new_doc cannot answer; it is tested on the real database in
 	# test_web_order_customer.
 	_INTAKE.start()
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
 
 
 def tearDownModule():
 	_INTAKE.stop()
+	_IS_ITEM.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -423,6 +428,7 @@ def _patch_new_doc():
 	doc.name = "WOO-ORD-00001"
 	doc.lines = []
 	doc.serials = []
+	doc.items_changed = ""
 
 	def append_row(table, row):
 		getattr(doc, table).append(row)
@@ -1682,3 +1688,52 @@ class AutoClearOnFirstWebhook(FrappeTestCase):
 		doc, book = self._create(firearm_row=True)
 		self.assertEqual(doc.order_status, "Pending Fulfillment")
 		book.assert_not_called()
+
+
+class TestRowRaceRetry(FrappeTestCase):
+	"""An event that loses a database row to another writer (Dispose holding the order, a second
+	webhook) is run again from a fresh snapshot. WooCommerce never sends it a second time."""
+
+	def _deliver(self, *failures):
+		"""woo_event with a handler that fails like *failures*, in turn, then succeeds."""
+		from ffl_woo_sync.woocommerce import webhook
+
+		raw_body = json.dumps({"id": 99}).encode()
+		signature = _make_sig(raw_body)
+		left, flags = list(failures), []
+
+		def handler(_body):
+			flags.append(frappe.flags.get("woo_sync_inbound"))
+			if left:
+				raise left.pop(0)
+
+		frappe.local.response.pop("http_status_code", None)
+		with patch.object(webhook, "_read_raw_body", return_value=raw_body), \
+			 patch.object(webhook, "_get_webhook_secret", return_value=_SECRET), \
+			 patch("frappe.get_request_header",
+				side_effect=lambda name: signature if name.lower() == "x-wc-webhook-signature" else ""), \
+			 patch.object(webhook, "_HANDLERS", {"": handler}), \
+			 patch("frappe.db.commit") as commit, patch("frappe.db.rollback") as rollback, \
+			 patch.object(webhook, "_log_error") as log:
+			result = webhook.woo_event()
+		self.assertIsNone(frappe.local.response.get("http_status_code"), "always answered 200")
+		return frappe._dict(ok=result["ok"], runs=len(flags), flags=set(flags), commits=commit.call_count,
+			rollbacks=rollback.call_count, logs=log.call_count)
+
+	def test_a_lost_row_race_is_run_again(self):
+		for lost in (frappe.QueryDeadlockError("1020"), frappe.TimestampMismatchError("modified")):
+			with self.subTest(lost=type(lost).__name__):
+				self.assertEqual(self._deliver(lost), {"ok": True, "runs": 2, "flags": {True}, "commits": 1,
+					"rollbacks": 1, "logs": 0})
+
+	def test_it_gives_up_after_three_tries_and_says_so(self):
+		out = self._deliver(*[frappe.QueryDeadlockError("1020")] * 5)
+		self.assertEqual((out.ok, out.runs, out.commits, out.rollbacks, out.logs), (False, 3, 0, 3, 1))
+
+	def test_a_lock_wait_is_tried_once_more_only(self):
+		out = self._deliver(*[frappe.QueryTimeoutError("1205")] * 5)
+		self.assertEqual((out.ok, out.runs, out.logs), (False, 2, 1))
+
+	def test_any_other_failure_is_not_repeated(self):
+		out = self._deliver(ValueError("bad body"))
+		self.assertEqual((out.ok, out.runs, out.rollbacks, out.logs), (False, 1, 1, 1))

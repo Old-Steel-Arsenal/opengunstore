@@ -298,8 +298,8 @@ class TheOperatorSeesTheThreeCounts(FrappeTestCase):
 			 _pos(order="1002", item="55502", amount=40.0)],
 			from_date="2027-01-01", to_date="2027-01-31")
 		cards = {c["label"]: c["value"] for c in sr._summary(rows)}
-		self.assertEqual(cards["Amount differs"], "✓ Clean")
-		self.assertEqual(cards["Missing in POS"], "✓ Clean")
+		self.assertEqual(cards["Amount differs"], "Clean")
+		self.assertEqual(cards["Missing in POS"], "Clean")
 
 	def test_the_statement_and_pos_totals_are_both_on_the_strip(self):
 		# The first check anyone does is "does the bill total what we think".
@@ -532,7 +532,7 @@ class TheColumnSet(FrappeTestCase):
 		# Nobody has exported a real statement. An operator whose file parses
 		# oddly needs to know that before they conclude the accruals are wrong.
 		text = sr._preamble("Fee Statement")
-		self.assertIn("not yet been sampled", text)
+		self.assertIn("not yet been tried", text)
 
 	def test_the_preamble_names_the_statement_being_reconciled(self):
 		self.assertIn("Fee Statement", sr._preamble("Fee Statement"))

@@ -65,6 +65,15 @@ class QueueLegsTest(MixedOrderFixtures):
 		self.assertEqual(
 			frappe.db.get_value("Distributor Order", do_name, "status"), "Queued")
 
+	def test_a_leg_that_failed_to_place_is_offered_and_placed_again(self):
+		out = self._mixed_counter()
+		do_name = manual_order.release_order_legs(out["sales_invoice"])["released"][0]
+		frappe.db.set_value("Distributor Order", do_name, {"status": "Error", "error": "timeout"})
+		self.assertTrue(_queue_row(out["sales_invoice"])["legs"]["releasable"])
+		result = manual_order.release_order_legs(out["sales_invoice"])
+		self.assertEqual(result, {"released": [do_name], "failed": []})
+		self.assertEqual(frappe.db.get_value("Distributor Order", do_name, "status"), "Queued")
+
 	def test_release_refuses_unpaid(self):
 		out = manual_order.create_order({
 			"buyer_type": "individual", "customer": self._indiv("Ann Individual"),

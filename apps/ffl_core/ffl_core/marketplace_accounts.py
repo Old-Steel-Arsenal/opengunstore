@@ -60,17 +60,15 @@ def refund_remarks_rule(gb_order_id, *, receive_too: bool = False) -> str:
 	marker = f"{ORDER_REMARK_PREFIX}{gb_order_id}"
 	if receive_too:
 		return _(
-			"Both Payment Entries (the unreferenced Receive and the Pay) must "
-			"carry the order number: tick Custom Remarks first, then write "
-			"\"{0}\" in the Remarks of each. The cash-basis report finds the "
-			"refund only as a submitted Pay-type Payment Entry to the customer "
-			"(Party Type Customer) in the same company, one order per entry."
+			'Both Payment Entries (the unreferenced Receive and the Pay) must carry the order number. Tick '
+			'Custom Remarks first, then write "{0}" in the Remarks of each. The cash-basis report finds the '
+			'refund only as a submitted Pay-type Payment Entry to the customer (Party Type Customer) in the '
+			'same company, one order per entry.'
 		).format(marker)
 	return _(
-		"The cash-basis report finds a refund only as a submitted Pay-type "
-		"Payment Entry to the customer (Party Type Customer) in the same "
-		"company. Tick Custom Remarks first, then write \"{0}\" in its "
-		"Remarks, one order per entry."
+		'The cash-basis report finds a refund only as a submitted Pay-type Payment Entry to the customer '
+		'(Party Type Customer) in the same company, one order per entry. Tick Custom Remarks first, then '
+		'write "{0}" in its Remarks.'
 	).format(marker)
 
 

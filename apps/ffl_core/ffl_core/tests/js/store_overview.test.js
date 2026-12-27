@@ -4,8 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-	sovMoney, sovEyebrow, sovWeekday, sovStarted, sovAgo, sovInitials, sovNicsState, sovNicsPill, sovTabs, sovTabRows,
-	sovRowAction, sovGunLabel, sovDaysClass, sovSales, sovBars, sovArrival, sovSummary,
+	sovMoney, sovWeekday, sovStarted, sovAgo, sovNicsState, sovNicsPill, sovTabs, sovTabRows,
+	sovRowAction, sovGunLabel, sovDaysClass, sovSales, sovArrival,
 	sovFilterRecords, sovRoute, sovRecordHref, sovNeedRecords,
 } = require('../../ffl_core/page/store_overview/store_overview.js');
 
@@ -79,23 +79,6 @@ test('a pickup turns amber only past 21 days', () => {
 	assert.strictEqual(sovDaysClass('26'), 'old');
 });
 
-test('the header sentence names only the blocks this user has, joined in plain English', () => {
-	const full = {
-		open_4473: { rows: [{}, {}, {}] }, pickups: { total: 5 }, arriving: { total: 1 },
-		ad: { off: false, retrying: 1, needs_person: 1 },
-	};
-	assert.strictEqual(sovSummary(full),
-		'3 forms open, 5 transfers waiting on pickup, 1 distributor order arriving, and 2 A&D records not in the bound book yet.');
-	assert.strictEqual(sovSummary({ ...full, ad: { off: false, retrying: 0, needs_person: 0 } }),
-		'3 forms open, 5 transfers waiting on pickup, and 1 distributor order arriving.');
-	assert.strictEqual(sovSummary({ open_4473: { rows: [{}] }, pickups: null, arriving: null, ad: null }), '1 form open.');
-	assert.strictEqual(sovSummary({ open_4473: { rows: [] }, pickups: { total: 1 }, arriving: { total: 2 } }),
-		'1 transfer waiting on pickup and 2 distributor orders arriving.');                     // nothing to say about 0
-	assert.strictEqual(sovSummary({ open_4473: { rows: [] }, pickups: { total: 0 } }), 'Nothing is waiting on anyone right now.');
-	assert.strictEqual(sovSummary({ open_4473: { error: 'x' }, pickups: { error: 'x' }, ad: { off: true } }), '');
-	assert.strictEqual(sovSummary({}), '');
-});
-
 test('sales today is Net Sales; count and average leave returns out; last week is its whole day', () => {
 	// ticket_net = Net Sales of the sales only (the server drops returns from it and from transactions)
 	const days = [100, 0, 50, 80, 0, 120, 60, 130].map((n, i) => ({ date: `2026-10-0${i + 1}`, net_sales: n, transactions: n ? 2 : 0, ticket_net: n }));
@@ -105,16 +88,12 @@ test('sales today is Net Sales; count and average leave returns out; last week i
 	assert.strictEqual(k.tx, 2);
 	assert.strictEqual(k.avg, 75);
 	assert.strictEqual(k.lastWeek, 100);
-	assert.strictEqual(k.bars.length, 7);
-	assert.strictEqual(k.bars[6], 36); // today is the tallest
-	assert.strictEqual(k.bars[0], 4);  // a day with no sales is the stub
 	assert.strictEqual(sovSales(days.map((d, i) => (i === 0 ? { ...d, net_sales: 0 } : d))).lastWeek, 0);   // "No sales last ..."
 	assert.strictEqual(sovSales(days.map((d, i) => (i === 0 ? { ...d, net_sales: -45.5 } : d))).lastWeek, -45.5);
 	assert.strictEqual(sovSales(days.slice(1)).lastWeek, 0);                                              // no such day
 	assert.strictEqual(sovSales([{ net_sales: -20, transactions: 0, ticket_net: 0 }]).avg, 0);            // only a return
 	const empty = sovSales([]);
 	assert.deepStrictEqual([empty.net, empty.tx, empty.avg, empty.lastWeek], [0, 0, 0, 0]);
-	assert.deepStrictEqual(sovBars([0, 0, 0]), [4, 4, 4]);
 });
 
 test('All records is asked for again until it has come back without an error', () => {
@@ -162,9 +141,7 @@ test('the records filter keeps matching links and drops empty groups; links rout
 });
 
 test('dates and times read the way the counter reads them', () => {
-	assert.strictEqual(sovEyebrow('2026-10-08'), 'THU · OCT 8');
 	assert.strictEqual(sovWeekday('2026-10-08'), 'Thursday');
-	assert.strictEqual(sovEyebrow(''), '');
 	assert.strictEqual(sovStarted('2026-10-08 10:41:00.123', '2026-10-08'), '10:41 AM');
 	assert.strictEqual(sovStarted('2026-10-08 00:05:00', '2026-10-08'), '12:05 AM');
 	assert.strictEqual(sovStarted('2026-10-07 16:00:00', '2026-10-08'), 'Yesterday');
@@ -175,8 +152,5 @@ test('dates and times read the way the counter reads them', () => {
 	assert.strictEqual(sovAgo('2026-10-08 07:00:00', '2026-10-08 10:00:00'), '3 h ago');
 	assert.strictEqual(sovAgo('2026-10-06 10:00:00', '2026-10-08 10:00:00'), '2 days ago');
 	assert.strictEqual(sovAgo('', '2026-10-08 10:00:00'), '');
-	assert.strictEqual(sovInitials('Marcus Hale'), 'MH');
-	assert.strictEqual(sovInitials('Cher'), 'C');
-	assert.strictEqual(sovInitials(''), '?');
 	assert.strictEqual(sovMoney(-40), '-$40.00');
 });

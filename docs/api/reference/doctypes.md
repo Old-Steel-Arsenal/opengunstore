@@ -50,7 +50,7 @@ The text of a waiver or agreement customers sign.
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, System Manager
 
-What a customer has told the store, kept for the next reply: one per person, written by ffl_core.crm.memory.
+What a customer has told the store, kept for the next reply.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -80,7 +80,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, System Manager
 
-A gun held for a CRM deal: the counter, the website and GunBroker do not sell it to anyone else until the hold ends.
+A gun held for a CRM deal. Nobody else can buy it until the hold ends.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -129,7 +129,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Administrator
 
-A clerk's own note on a CRM lead or conversation, seen by the clerk alone (ffl_core.crm.my_note). Only the Administrator role holds a permission here, to export the notes; without one Frappe would give System Manager one.
+A clerk's own note on a CRM lead or conversation, seen by that clerk alone.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -152,7 +152,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager
 
-A customer who wants a gun or product the store does not have in stock. A matching arrival gives the owner a CRM task.
+A gun or product a customer wants that the store does not have. An arrival that matches gives the owner a task.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -189,7 +189,7 @@ app: `ffl_core` · module: FFL Core · roles: Sales User, Stock User, System Man
 
 app: `ffl_core` · module: FFL Core · roles: Accounts User, Sales Manager, System Manager
 
-One close of the cash drawer per company per day: expected, counted and the difference.
+One day's close of the cash drawer: expected, counted and the difference.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -219,7 +219,7 @@ One close of the cash drawer per company per day: expected, counted and the diff
 
 app: `ffl_core` · module: FFL Core · roles: Accounts User, Sales Manager, System Manager
 
-Cash that left the drawer other than through a sale. Each entry posts its own Journal Entry.
+Cash that left the drawer other than through a sale.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -272,7 +272,7 @@ Limits and lists for the daily cash count, bank deposits and cash expenses.
 
 app: `ffl_core` · module: FFL Core · roles: Item Manager, Stock Manager, Stock User, System Manager
 
-The catalog master's category tree, mirrored. Rename or move a category in the catalog workbench; the mirror follows within one tick.
+The shared catalog's categories. Rename or move one in the catalog workbench and this list follows.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -294,7 +294,7 @@ The catalog master's category tree, mirrored. Rename or move a category in the c
 
 app: `ffl_core` · module: FFL Core · roles: System Manager
 
-One row per tool call made through a remote MCP connector (Claude, ChatGPT or another MCP client): who, which connector, which tool and arguments (secrets masked), and the outcome. Written before the call runs. Never deleted.
+Every call an AI assistant made through the MCP servers. Rows are never deleted.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -325,7 +325,7 @@ app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock M
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager
 
-One customer's copy of an agreement: requested, signed (on a tablet, by a link or on paper), void or expired.
+One customer's copy of an agreement.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -410,7 +410,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, System Manager
 
-Proof a customer belongs to a category, checked at the counter. Kept as made; a manager can revoke it.
+Proof that a customer belongs to a category, checked at the counter.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -467,7 +467,7 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `disposition_date` | Datetime | Disposition Date | ✓ |  |
-| `disposition_type` | Select | Disposition Type | ✓ | Retail Sale, FFL Transfer, Return, Scrap, Gunsmithing, Dealer Transfer, NFA |
+| `disposition_type` | Select | Disposition Type | ✓ | , Retail Sale, FFL Transfer, Return, Scrap, Destroyed, Gunsmithing, Dealer Transfer, NFA |
 | `company` | Link | Company | ✓ | Company |
 | `customer` | Link | Customer |  | Customer |
 | `destination_ffl` | Link | Destination FFL |  | ATF FFL Record |
@@ -479,6 +479,7 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | `ledger_serial` | Data | Ledger Serial |  |  |
 | `sales_invoice` | Link | Sales Invoice |  | Sales Invoice |
 | `sales_order` | Link | Sales Order |  | Sales Order |
+| `purchase_receipt` | Link | Purchase Receipt |  | Purchase Receipt |
 | `form_4473_status` | Select | 4473 Status |  | N/A, Pending, Completed |
 | `nics_status` | Select | NICS Status |  | N/A, Proceed, Delayed, Denied, Cancelled |
 | `manual_override` | Check | Manual Override (4473 bypass) |  |  |
@@ -498,7 +499,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
-| `own_ffl_license` | Data | Our FFL Licence Number |  |  |
+| `own_ffl_license` | Data | Our FFL License Number |  |  |
 | `alert_recipients` | Small Text | Alert Recipients |  |  |
 | `alert_assignees` | Small Text | Alert Assignees |  |  |
 | `receive_sources` | Small Text | Receive Sources |  |  |
@@ -519,21 +520,21 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `used_item_agreement_template` | Link | Used Item Agreement |  | Agreement Template |
 | `serial_placeholders` | Small Text | No-Serial Spellings |  |  |
 | `live_check_provider` | Select | Provider |  | ATF Form Scraper, Data Service, Manual Only |
-| `live_check_rate_limit_per_hour` | Int | Rate Limit (req/hr) |  |  |
-| `live_check_cache_ttl_minutes` | Int | Cache TTL (minutes) |  |  |
+| `live_check_rate_limit_per_hour` | Int | Most Lookups per Hour |  |  |
+| `live_check_cache_ttl_minutes` | Int | Reuse Results For (minutes) |  |  |
 
 ## Form 4473 Log
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager
 
-One row per completed ATF Form 4473 (FastBound, paper or manager override). Never deleted — survives the order being deleted or re-run with Redo 4473.
+Every completed ATF Form 4473. A row stays when its order is deleted or its 4473 is redone.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `completed_on` | Datetime | Completed On |  |  |
 | `source` | Select | Source |  | FastBound, Paper / override |
 | `nics_status` | Data | NICS |  |  |
-| `pos_invoice` | Small Text | POS Invoice(s) |  |  |
+| `pos_invoice` | Small Text | POS Invoices |  |  |
 | `customer` | Link | Customer |  | Customer |
 | `customer_name` | Data | Customer Name |  |  |
 | `serials` | Small Text | Firearms (serials) |  |  |
@@ -549,7 +550,7 @@ One row per completed ATF Form 4473 (FastBound, paper or manager override). Neve
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, System Manager
 
-A customer's gun left for gunsmithing: intake, authorization, deposit, the work, and pick-up.
+A customer's gun left for gunsmithing.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -618,7 +619,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Stock Manager, Stock User, System Manager
 
-One stocktake: staff scan what is on the shelf and the count is compared with what the system says. Nothing is adjusted until a Stock Manager finalizes it. Counts are started and changed from the Inventory Count page only.
+A count of what is on the shelf. Start and change counts on the Inventory Count page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -637,7 +638,7 @@ One stocktake: staff scan what is on the shelf and the count is compared with wh
 
 app: `ffl_core` · module: FFL Core · roles: Stock Manager, Stock User, System Manager
 
-One scan or manual entry inside an Inventory Count. Rows are only ever added or removed, never edited, so several people can scan into the same count at once.
+One scan or manual entry in an Inventory Count.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -693,7 +694,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Manager
 
-Which incoming staff mail goes into CRM: the store's team addresses, and the domains whose mail never does. Turn CRM sync on per mailbox in its Email Account.
+Which incoming staff mail goes into CRM.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -717,7 +718,7 @@ Which incoming staff mail goes into CRM: the store's team addresses, and the dom
 
 app: `ffl_core` · module: FFL Core · single · roles: System Manager
 
-Switch the MCP servers that AI assistants (Claude, ChatGPT and other MCP clients) connect to on or off. Every call made through them is recorded in Connector Audit Log.
+The MCP servers AI assistants connect to.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -745,7 +746,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-One send of a marketing email to an audience. Staff name it; its key, made from the name, is on every event the send leaves.
+One marketing email sent to an audience.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -820,7 +821,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager
 
-What happened with a marketing contact: a consent, an unsubscribe, a request, a send. Written by the system only.
+What happened with a marketing contact, such as a send or an unsubscribe. Written by the system.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -846,7 +847,7 @@ app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Ma
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-A product of the website, as it last showed it, and the campaign that last featured it. Written by the system only.
+A product on the website and the campaign that last featured it. Written by the system.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -870,7 +871,7 @@ A product of the website, as it last showed it, and the campaign that last featu
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager
 
-Someone waiting to hear when a product is back in stock or a model is listed. Written by the system only.
+Someone waiting to hear when a product is back in stock or a model is listed. Written by the system.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -911,7 +912,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-What the website answered when asked for a new subscriber's signup coupon. Written by the system only.
+The website's answer when asked for a new subscriber's signup coupon. Written by the system.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -930,7 +931,7 @@ What the website answered when asked for a new subscriber's signup coupon. Writt
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-A marketing email's subject, preview line and body. The store's name, address and the unsubscribe link are added around it when it is sent.
+A marketing email. The store's name, address and unsubscribe link are added when it is sent.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -944,7 +945,7 @@ A marketing email's subject, preview line and body. The store's name, address an
 
 app: `ffl_core` · module: FFL Core · roles: Accounts Manager, Accounts User, Sales Manager, Sales User, System Manager
 
-One customer's membership of a plan: its status, current period, renewal card and invoices.
+One customer's membership of a plan.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1001,7 +1002,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Accounts Manager, Accounts User, Sales Manager, Sales User, System Manager
 
-A membership a customer can buy: what it costs, how often it bills, and its fees.
+A membership a customer can buy.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1063,7 +1064,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Manager
 
-Automatic membership renewals. Members, plans and the memberships that need attention are on the Memberships page.
+Automatic membership renewals.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1074,7 +1075,7 @@ Automatic membership renewals. Members, plans and the memberships that need atte
 
 app: `ffl_core` · module: FFL Core · roles: System Manager
 
-One row per extension app on this bench: what it is, whether it is installed on this site, and the store's on/off switch. Maintained by ffl_core.extensions.registry.sync; toggled from the Extensions page.
+An extension app on this site. Switch it on or off on the Extensions page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1091,7 +1092,7 @@ One row per extension app on this bench: what it is, whether it is installed on 
 | `latest_checked_at` | Datetime | Last Checked For Updates |  |  |
 | `publisher` | Data | Publisher |  |  |
 | `publisher_id` | Data | Publisher ID |  |  |
-| `license_required` | Check | Needs a licence (marketplace) |  |  |
+| `license_required` | Check | Needs a license (marketplace) |  |  |
 | `source` | Data | Source |  |  |
 | `installed_at` | Datetime | Installed at |  |  |
 | `installed_by` | Data | Installed by |  |  |
@@ -1111,7 +1112,7 @@ One row per extension app on this bench: what it is, whether it is installed on 
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager
 
-A store tablet paired to sign agreements: the counter sends an agreement to it and the customer signs there.
+A store tablet that customers sign agreements on.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1127,7 +1128,7 @@ A store tablet paired to sign agreements: the counter sends an agreement to it a
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
 
-A drawing of one room or floor of the store: where each storage zone sits, plus walls, doors, counters and labels. Drawn on the Storage Locations page.
+A drawing of one room or floor of the store. Draw it on the Storage Locations page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1141,7 +1142,7 @@ A drawing of one room or floor of the store: where each storage zone sits, plus 
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
 
-One position in a Storage Zone: A1, Display Case 3, Rack 2. Its name is its barcode. Managed from the Storage Locations page.
+One position, such as A1 or Rack 2. Its name is its barcode. Change it on the Storage Locations page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1156,7 +1157,7 @@ One position in a Storage Zone: A1, Display Case 3, Rack 2. Its name is its barc
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
 
-How many units of a non-serialized item sit in a location. One row per (location, item), changed only through ffl_core.storage.move(). What is in the warehouse but in no location is the item's stock minus these rows.
+How many units of a non-serialized item sit in a location. Change it on the Storage Locations page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1169,7 +1170,7 @@ How many units of a non-serialized item sit in a location. One row per (location
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
 
-The log of every location change: receive, move, sale, ship, return, count, adjust. Rows are only ever added.
+The log of every location change.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1190,7 +1191,7 @@ The log of every location change: receive, move, sale, ship, return, count, adju
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
 
-A named area of the store (a bank of numbered slots, a display case, a rack, a safe). Its positions are the Storage Locations. Managed from the Storage Locations page.
+A named area of the store, such as a display case or a safe. Change it on the Storage Locations page.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1218,7 +1219,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, System Manager
 
-A kind of proof a store checks before selling a plan at its price: Military, Law Enforcement, Medical.
+A kind of proof a store checks before selling a plan, such as Military or Law Enforcement.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1275,6 +1276,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `sales_invoice` | Link | Sales Invoice |  | Sales Invoice |
 | `gunbroker_order` | Link | GunBroker Order |  | GunBroker Order |
 | `payment_request` | Link | Payment Request |  | Payment Request |
+| `origin_invoice` | Data | Charged On |  |  |
 | `amount` | Currency | Amount |  |  |
 | `status` | Select | Status |  | IN_PROGRESS, CHARGED, DECLINED, CANCELED, VOIDED, REFUNDED |
 | `card_summary` | Data | Card |  |  |
@@ -1284,6 +1286,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `refunded_amount` | Currency | Refunded |  |  |
 | `reversal_entry_type` | Link | Reversal Entry Type |  | DocType |
 | `reversal_entry` | Dynamic Link | Void Entry |  | reversal_entry_type |
+| `credit_notes` | Small Text | Credit Notes |  |  |
 | `reversal_lock` | Small Text | Unconfirmed Void / Refund |  |  |
 | `processor` | Data | Processor |  |  |
 | `card_reader` | Data | Card Reader |  |  |
@@ -1350,7 +1353,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Purchase Manager, 
 
 app: `ffl_integrations` · module: FFL Integrations · roles: Purchase Manager, Purchase User, Stock Manager, System Manager
 
-A distributor's invoice, pulled read-only from its API (every order on the account, not just the ones placed from this POS). Display only: nothing here posts to the books.
+A distributor's invoice, copied from its system. Nothing here posts to the books.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -1452,7 +1455,6 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Purchase Manager, 
 | `invoiced_freight` | Currency | Invoiced Freight |  |  |
 | `error` | Small Text | Error |  |  |
 | `notes_posted` | Small Text | Tracking Notes Posted |  |  |
-| `raw_request` | Code | Raw Request |  | JSON |
 | `raw_response` | Code | Raw Response |  | JSON |
 
 ## Distributor Order Line
@@ -1464,8 +1466,8 @@ app: `ffl_integrations` · module: FFL Integrations · child table
 | `sku` | Data | SKU | ✓ |  |
 | `item_code` | Link | Item |  | Item |
 | `description` | Data | Description |  |  |
-| `wish_qty` | Int | Wish Qty |  |  |
-| `ack_qty` | Int | Ack Qty |  |  |
+| `wish_qty` | Int | Ordered |  |  |
+| `ack_qty` | Int | Confirmed |  |  |
 | `unit_cost` | Currency | Unit Cost |  |  |
 | `case_note` | Data | Case Price |  |  |
 | `invoiced_unit_cost` | Currency | Invoiced Unit Cost |  |  |
@@ -1476,9 +1478,9 @@ app: `ffl_integrations` · module: FFL Integrations · child table
 | `substituted_qty` | Int | Substituted Qty |  |  |
 | `line_status` | Select | Line Status |  | Pending, Acked, Shipped, Received, Killed |
 | `fulfillment` | Select | Fulfillment |  | local, to_store, fds, direct |
-| `invoices` | Small Text | Invoices (CSV) |  |  |
-| `tracking_numbers` | Small Text | Tracking Numbers (CSV) |  |  |
-| `serials` | Small Text | Serials (CSV) |  |  |
+| `invoices` | Small Text | Invoices |  |  |
+| `tracking_numbers` | Small Text | Tracking Numbers |  |  |
+| `serials` | Small Text | Serials |  |  |
 
 ## Dropship Brand Policy
 
@@ -1568,6 +1570,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `atf_ffl_record` | Link | ATF FFL Record |  | ATF FFL Record |
 | `is_cr_transfer` | Check | C&R (Type 03) Transfer |  |  |
 | `ships_direct` | Check | Ships Direct to Buyer (antique) |  |  |
+| `picked_up_at` | Datetime | Picked Up At |  |  |
 | `ffl_received` | Check | FFL Received |  |  |
 | `ffl_received_at` | Datetime | FFL Received At |  |  |
 | `ffl_status` | Data | FFL Status |  |  |
@@ -1575,7 +1578,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `seller_packet_url` | Small Text | Seller Packet URL |  |  |
 | `cr_contact_name` | Data | Collector Name (as printed on license) |  |  |
 | `cr_license_expiry` | Date | C&R License Expiration |  |  |
-| `cr_premise_street` | Data | Licensed Premises — Address 1 |  |  |
+| `cr_premise_street` | Data | Licensed Premises Address |  |  |
 | `cr_premise_street2` | Data | Address 2 |  |  |
 | `cr_premise_city` | Data | City |  |  |
 | `cr_premise_state` | Data | State |  |  |
@@ -1587,7 +1590,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `payment_methods` | Data | Payment Methods Offered |  |  |
 | `payment_source` | Select | Payment Source |  | , Gateway (Immediate Checkout), Check or Money Order, Gateway (GB-set), Paid to Store, Unknown |
 | `payment_mode_used` | Data | Mode of Payment Recorded |  |  |
-| `payment_reference_no` | Data | Payment Reference / Cheque No |  |  |
+| `payment_reference_no` | Data | Payment Reference / Check No |  |  |
 | `payment_amount` | Currency | Amount Received |  |  |
 | `payment_received_on` | Date | Deposited On |  |  |
 | `payment_entry` | Link | Payment Entry |  | Payment Entry |
@@ -1617,7 +1620,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `shipstation_status` | Data | ShipStation Status |  |  |
 | `shipping_flag_pushed_at` | Datetime | OrderShipped Flag Sent At |  |  |
 | `tracking_pushed_at` | Datetime | Tracking Sent At |  |  |
-| `gb_ship_writeback_pending` | Check | Ship Write-back Pending |  |  |
+| `gb_ship_writeback_pending` | Check | Tracking Not Sent Yet |  |  |
 | `cancel_date` | Datetime | Cancelled At |  |  |
 | `refund_date` | Datetime | Refunded At |  |  |
 | `returned_date` | Datetime | Returned At |  |  |
@@ -1721,7 +1724,7 @@ app: `ffl_integrations` · module: FFL Integrations · single · roles: System M
 | `end_strategy` | Select | End listings via |  | Delete Endpoint, Manual Only |
 | `orders_since_override` | Datetime | Re-read orders since |  |  |
 | `request_timeout_seconds` | Int | Request timeout (s) |  |  |
-| `probe_timeout_seconds` | Int | Counter check budget (s) |  |  |
+| `probe_timeout_seconds` | Int | Counter check time limit (s) |  |  |
 | `page_size` | Int | API page size |  |  |
 | `base_url_override` | Data | Base URL override |  |  |
 | `webhook_username` | Data | Webhook user name |  |  |
@@ -1926,11 +1929,13 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `utm_source` | Data | UTM source |  |  |
 | `utm_campaign` | Data | UTM campaign |  |  |
 | `placed_at` | Datetime | Placed |  |  |
+| `items_changed` | Small Text | Changed on WooCommerce |  |  |
 | `lines` | Table | Lines |  | Woo Online Order Line |
 | `serials` | Table | Firearm Serials |  | Woo Online Order Serial |
 | `currency` | Data | Currency |  |  |
 | `order_total` | Currency | Order Total |  | currency |
 | `total_tax` | Currency | Total Tax |  | currency |
+| `tax_by_rate` | Small Text | Tax by Rate |  |  |
 | `shipping_total` | Currency | Shipping Total |  | currency |
 | `discount_total` | Currency | Discount Total |  | currency |
 | `ffl_license` | Data | FFL License Number |  |  |
@@ -1947,7 +1952,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `ffl_raw` | Long Text | FFL Raw Meta (fallback) |  |  |
 | `cr_contact_name` | Data | Collector Name (as printed on license) |  |  |
 | `cr_license_expiry` | Date | C&R License Expiration |  |  |
-| `cr_premise_street` | Data | Licensed Premises — Address 1 |  |  |
+| `cr_premise_street` | Data | Licensed Premises Address |  |  |
 | `cr_premise_street2` | Data | Address 2 |  |  |
 | `cr_premise_city` | Data | City |  |  |
 | `cr_premise_state` | Data | State |  |  |
@@ -1977,7 +1982,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `line_total` | Currency | Line Total |  |  |
 | `line_tax` | Currency | Line Tax |  |  |
 | `reservation_error` | Small Text | Reservation Error |  |  |
-| `lane` | Data | Lane |  |  |
+| `lane` | Data | Fulfillment |  |  |
 | `source_distributor` | Data | Source Distributor |  |  |
 | `source_sku` | Data | Source SKU |  |  |
 | `storage_location` | Link | Taken From Location |  | Storage Location |
@@ -1993,9 +1998,11 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `woo_refund_id` | Data | Woo Refund ID | ✓ |  |
 | `refund_amount` | Currency | Refund Amount |  |  |
 | `tax_refunded` | Currency | Tax Refunded |  |  |
+| `tax_by_rate` | Small Text | Tax by Rate |  |  |
 | `shipping_refunded` | Currency | Shipping Refunded |  |  |
 | `breakdown_status` | Select | Breakdown |  | , Fetched, Pending, Not in Woo, Rejected |
 | `returned_lines` | Small Text | Returned Lines |  |  |
+| `manual_refund` | Check | Manual Refund |  |  |
 | `reason` | Data | Reason |  |  |
 | `recorded_on` | Datetime | Recorded On |  |  |
 
@@ -2011,6 +2018,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `confirmed_serial` | Data | Confirmed Serial |  |  |
 | `stock_hold_serial` | Data | Stock Hold Serial |  |  |
 | `reservation_error` | Small Text | Reservation Error |  |  |
+| `refunded_gun` | Select | Refunded Gun |  | , Stays in Store, Goes to the Buyer |
 | `fulfillment` | Select | Fulfillment |  | local, to_store, fds, direct, preorder |
 | `woo_serial_seen` | Data | Serial Last Read From WooCommerce |  |  |
 | `woo_serial_unsynced` | Check | Not on WooCommerce Yet |  |  |
@@ -2031,6 +2039,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · single · roles: System Manager
 | `reconcile_frequency` | Select | Reconcile frequency |  | Every 2 Hours, Daily, Weekly, Disabled |
 | `request_timeout_seconds` | Int | Request Timeout (s) |  |  |
 | `follow_category_tree` | Check | Follow the catalog category tree |  |  |
+| `excise_tax_rate_ids` | Data | Excise tax rate IDs |  |  |
 | `connect_status` | Small Text | Connect |  |  |
 | `last_push_at` | Datetime | Last push |  |  |
 | `last_push_count` | Int | Items pushed |  |  |

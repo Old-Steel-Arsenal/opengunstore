@@ -16,15 +16,16 @@ This module exposes two whitelisted endpoints used by the Item-form
   force_delete(item_codes, cancel_submitted=False)
       Cascading delete. If `cancel_submitted` is False and any submitted
       docs reference the item, raises ValidationError so the caller can
-      re-prompt. With `cancel_submitted=True`, cancels in dependency
-      order (POS Invoice → Sales Invoice → Stock Entry → Purchase
-      Receipt → Serial No → FFL Acquisition / Disposition → Item).
+      re-prompt. With `cancel_submitted=True`, cancels newest first, then
+      deletes the ledger rows, serials and FFL records, then the Item. All
+      or nothing: the first document that refuses stops it.
 
 Both endpoints are gated to System Manager.
 """
 from __future__ import annotations
 
 import json as _json
+from contextlib import contextmanager
 from typing import Any
 
 import frappe
@@ -33,9 +34,10 @@ from frappe.utils import flt, now_datetime
 
 from ffl_core.roles import STOCK_ROLES
 from ffl_core.api._helpers import default_warehouse as _default_warehouse
+from ffl_core.utils import commit
 
 
-# Doctypes that hold submittable references to an Item, in cancel order.
+# Doctypes that hold submittable references to an Item.
 # Inner-list element is (doctype, item_field, parent_join_for_child_table).
 # When the item field lives on a child table we cancel the parent.
 _LINKED_SUBMITTABLE = [
@@ -154,9 +156,7 @@ def add_stock(item_code: str, qty, warehouse: str | None = None,
 		frappe.throw(_("Qty must be greater than zero."))
 
 	warehouse, company = _stock_target(item_code, warehouse, _(
-		"Item '{0}' requires serial numbers per unit. Use the Receive Goods "
-		"page so each unit gets a Serial No record and the FFL Acquisition "
-		"is created."))
+		"Item '{0}' needs a serial number for each unit. Use Receive Goods to add it."))
 
 	rate_f = None
 	if rate not in (None, "", 0):
@@ -172,8 +172,8 @@ def add_stock(item_code: str, qty, warehouse: str | None = None,
 	if rate_f is None:
 		rate_f = local_unit_cost(item_code)
 	if not rate_f:
-		frappe.throw(_("No cost on file for {0}: enter its unit cost. A service has no stock "
-			"to add — untick Maintain Stock on the item instead.").format(item_code))
+		frappe.throw(_("No cost on file for {0}. Enter its unit cost. For a service, untick Maintain Stock on the "
+			"item instead.").format(item_code))
 
 	se = frappe.get_doc({
 		"doctype": "Stock Entry",
@@ -247,9 +247,8 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 		frappe.throw(_("Quantity cannot be negative."))
 
 	warehouse, company = _stock_target(item_code, warehouse, _(
-		"Item '{0}' is serial-tracked. Each unit is its own Serial No "
-		"record — adjusting bulk qty here would orphan serial entries. "
-		"Use Receive Goods to add or Stock Entry to remove specific units."))
+		"Item '{0}' has serial numbers, so its quantity cannot be set here. Use Receive Goods to add "
+		"units, or a Stock Entry to remove them."))
 
 	# A register sale stays in the Bin until the register closes (a return's
 	# negative qty: out of it), so the Bin must hold the shelf count plus those units.
@@ -262,25 +261,25 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 		# An open return's units are on the shelf but not yet in the Bin; a count
 		# below them cannot be squared with the close that will post them.
 		returned = flt(-sum(s["qty"] for s in open_rows if s["qty"] < 0), 6)
-		frappe.throw(_("An open register return of {0} unit(s) of {1} is not closed yet. "
-			"Include the returned units in the count, or close the register first.")
-			.format(returned, item_code))
+		frappe.throw(_("A register return of {1} is not closed yet (quantity {0}). Include the returned units in "
+			"the count, or close the register first.")
+			.format(f"{returned:g}", item_code))
 
 	# Read current qty so we can short-circuit no-ops
 	prev_qty = float(frappe.db.get_value(
 		"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 	) or 0)
 	if abs(prev_qty - target) < 1e-9:
-		frappe.throw(_("Stock is already {0} at {1}; nothing to adjust.")
-			.format(new_qty_f, warehouse))
+		frappe.throw(_("Stock is already {0} at {1}. There is nothing to adjust.")
+			.format(f"{new_qty_f:g}", warehouse))
 
 	# An explicit rate on a reconciliation row revalues everything already in
 	# the bin, so keep the bin's own rate when it holds stock (the item's cost
 	# otherwise). 0 = no cost on file: fine for a write-off, not for new units.
 	rate = _row_rate(item_code, warehouse, prev_qty)
 	if target > prev_qty and not rate:
-		frappe.throw(_("No cost on file for {0}: set its valuation rate, or use + Add Stock "
-			"with a rate.").format(item_code))
+		frappe.throw(_("No cost on file for {0}. Use Actions > Add Stock and enter the Unit Cost.").format(
+			item_code))
 
 	sr = frappe.get_doc({
 		"doctype": "Stock Reconciliation",
@@ -318,6 +317,29 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 		"delta": target - prev_qty,
 		"warehouse": warehouse,
 	}
+
+
+@frappe.whitelist()
+def get_shelf_qty(item_code: str, warehouse: str) -> float:
+	"""Units on the shelf in one warehouse: what set_stock takes, so entering this
+	number changes nothing. The Bin less the register sales not closed yet.
+
+	Args:
+	    item_code: Item name.
+	    warehouse: Warehouse name.
+
+	Returns:
+	    The quantity, 0 where the item has never been.
+
+	Permissions:
+	    Item read (a read, as get_item_stock); set_stock has its own gate.
+	"""
+	frappe.has_permission("Item", "read", throw=True)
+	from ffl_core.api.inventory_count import _open_register_sales
+	key = (item_code, warehouse)
+	open_qty = sum(s["qty"] for s in _open_register_sales({key}, now_datetime()).get(key, []))
+	on_hand = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty")
+	return flt(flt(on_hand) - open_qty, 6)
 
 
 def recompute_item_actual_qty(item_code: str) -> float:
@@ -593,6 +615,17 @@ def preview_delete(item_codes) -> dict:
 	}
 
 
+@contextmanager
+def _or_stop(doctype: str, name: str):
+	"""A step of force_delete that fails refuses the whole delete, so the request rolls back."""
+	try:
+		yield
+	except Exception as e:
+		frappe.clear_messages()   # the same reason, without the document it is about
+		frappe.throw(_("Nothing was deleted. {0} {1} cannot be removed: {2}").format(_(doctype), name, e),
+			title=_("Force delete stopped"))
+
+
 @frappe.whitelist()
 def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict:
 	"""DESTRUCTIVE: cancel referencing docs, drop links, delete Items outright.
@@ -600,7 +633,8 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 	Cancels referencing submitted docs, deletes referencing drafts, wipes
 	simple linked rows (Stock Ledger, Serial No, Bin, Batch, Item Price,
 	FFL Acquisition/Disposition), then deletes the Items. Cancelled-doc
-	history rows are left alone — they're audit trail.
+	history rows are left alone — they're audit trail. A document that cannot
+	be cancelled or deleted stops it: nothing is changed.
 
 	Args:
 	    item_codes: A list, JSON-encoded list, or comma-separated string.
@@ -609,11 +643,11 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 
 	Returns:
 	    {ok, deleted: [...], cancelled: [{doctype, name}], deleted_drafts:
-	    [{doctype, name}], simple: [{doctype, count}], errors: [...],
-	    missing: [...]} — ok is False when any per-row step errored.
+	    [{doctype, name}], simple: [{doctype, count}], missing: [...]}.
 
 	Raises:
-	    ValidationError: cancel_submitted is falsy and submitted docs exist.
+	    ValidationError: cancel_submitted is falsy and submitted docs exist, or a
+	        document cannot be cancelled or deleted (the message names it).
 
 	Permissions:
 	    System Manager only (destructive).
@@ -621,7 +655,7 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 	_check_perm()
 	codes = _normalize_codes(item_codes)
 	if not codes:
-		return {"ok": True, "deleted": [], "cancelled": [], "deleted_drafts": [], "simple": [], "errors": []}
+		return {"ok": True, "deleted": [], "cancelled": [], "deleted_drafts": [], "simple": []}
 
 	cancel_submitted = bool(int(cancel_submitted)) if isinstance(cancel_submitted, str) else bool(cancel_submitted)
 
@@ -629,7 +663,7 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 	# Drop codes that don't exist — preview already enumerated them as missing.
 	codes = [c for c in codes if c not in (preview.get("missing") or [])]
 	if not codes:
-		return {"ok": True, "deleted": [], "cancelled": [], "deleted_drafts": [], "simple": [], "errors": [], "missing": preview.get("missing") or []}
+		return {"ok": True, "deleted": [], "cancelled": [], "deleted_drafts": [], "simple": [], "missing": preview.get("missing") or []}
 	if preview["submitted"] and not cancel_submitted:
 		labels = ", ".join(f"{d['doctype']} ({d['count']})" for d in preview["submitted"])
 		frappe.throw(_(
@@ -639,34 +673,33 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 	cancelled: list[dict] = []
 	deleted_drafts: list[dict] = []
 	simple_summary: list[dict] = []
-	errors: list[str] = []
 
-	# 1. Cancel submitted parents (in declared cancel order) and delete drafts.
+	# 1. Cancel submitted parents and delete drafts, newest first: a document refers only to older
+	#    ones, and what a sale took out is back before its receipt is cancelled.
+	linked: list[tuple] = []
 	for child_dt, where, parent_dt in _LINKED_SUBMITTABLE:
 		if not frappe.db.table_exists(child_dt):
 			continue
-		rows = frappe.db.sql(
+		linked += [(created, parent_dt, name) for name, created in frappe.db.sql(
 			f"""
-			SELECT DISTINCT p.name, p.docstatus
+			SELECT DISTINCT p.name, p.creation
 			FROM `tab{child_dt}` c
 			JOIN `tab{parent_dt}` p ON p.name = c.parent
 			WHERE c.{where} AND p.docstatus < 2
 			""",
 			{"codes": tuple(codes)},
-			as_dict=True,
-		)
-		for r in rows:
-			try:
-				doc = frappe.get_doc(parent_dt, r["name"])
-				if r["docstatus"] == 1:
-					doc.flags.ignore_permissions = True
-					doc.cancel()
-					cancelled.append({"doctype": parent_dt, "name": r["name"]})
-				elif r["docstatus"] == 0:
-					frappe.delete_doc(parent_dt, r["name"], force=1, ignore_permissions=True)
-					deleted_drafts.append({"doctype": parent_dt, "name": r["name"]})
-			except Exception as e:
-				errors.append(f"{parent_dt} {r['name']}: {e}")
+		)]
+	for _created, parent_dt, name in sorted(linked, reverse=True):
+		with _or_stop(parent_dt, name):
+			docstatus = frappe.db.get_value(parent_dt, name, "docstatus")   # an earlier cancel may have taken it along
+			if docstatus == 1:
+				doc = frappe.get_doc(parent_dt, name)
+				doc.flags.ignore_permissions = True
+				doc.cancel()
+				cancelled.append({"doctype": parent_dt, "name": name})
+			elif docstatus == 0:
+				frappe.delete_doc(parent_dt, name, force=1, ignore_permissions=True)
+				deleted_drafts.append({"doctype": parent_dt, "name": name})
 
 	# 2. Delete simple referenced rows (Stock Ledger, Serial No, Bin, Batch,
 	#    Item Price, FFL Acq/Disp). Cancelled-doc-history rows (docstatus=2)
@@ -674,51 +707,37 @@ def force_delete(item_codes, cancel_submitted: bool | int | str = False) -> dict
 	for dt, where in _LINKED_SIMPLE:
 		if not frappe.db.table_exists(dt):
 			continue
-		try:
-			n_before = frappe.db.sql(
-				f"SELECT COUNT(*) FROM `tab{dt}` WHERE {where}",
+		names = frappe.db.sql_list(
+			f"SELECT name FROM `tab{dt}` WHERE {where}",
+			{"codes": tuple(codes)},
+		)
+		if not names:
+			continue
+		# For Serial No / Batch / FFL Acq/Disp / Item Price use ORM delete
+		# so on_trash hooks fire. Stock Ledger Entry + Bin we wipe directly
+		# because they're internal ledger rows that wouldn't normally be
+		# deleted via UI.
+		if dt in {"Stock Ledger Entry", "Bin"}:
+			frappe.db.sql(
+				f"DELETE FROM `tab{dt}` WHERE {where}",
 				{"codes": tuple(codes)},
-			)[0][0]
-			if not n_before:
-				continue
-			# For Serial No / Batch / FFL Acq/Disp / Item Price use ORM delete
-			# so on_trash hooks fire. Stock Ledger Entry + Bin we wipe directly
-			# because they're internal ledger rows that wouldn't normally be
-			# deleted via UI.
-			if dt in {"Stock Ledger Entry", "Bin"}:
-				frappe.db.sql(
-					f"DELETE FROM `tab{dt}` WHERE {where}",
-					{"codes": tuple(codes)},
-				)
-			else:
-				names = frappe.db.sql_list(
-					f"SELECT name FROM `tab{dt}` WHERE {where}",
-					{"codes": tuple(codes)},
-				)
-				for name in names:
-					try:
-						frappe.delete_doc(dt, name, force=1, ignore_permissions=True, ignore_on_trash=True)
-					except Exception as e:
-						errors.append(f"{dt} {name}: {e}")
-			simple_summary.append({"doctype": dt, "count": n_before})
-		except Exception as e:
-			errors.append(f"{dt} (bulk): {e}")
+			)
+		else:
+			for name in names:
+				with _or_stop(dt, name):
+					frappe.delete_doc(dt, name, force=1, ignore_permissions=True, ignore_on_trash=True)
+		simple_summary.append({"doctype": dt, "count": len(names)})
 
 	# 3. Finally delete the Items themselves.
-	deleted: list[str] = []
 	for code in codes:
-		try:
+		with _or_stop("Item", code):
 			frappe.delete_doc("Item", code, force=1, ignore_permissions=True, ignore_on_trash=True)
-			deleted.append(code)
-		except Exception as e:
-			errors.append(f"Item {code}: {e}")
 
-	frappe.db.commit()
+	commit()
 	return {
-		"ok": not errors,
-		"deleted": deleted,
+		"ok": True,
+		"deleted": codes,
 		"cancelled": cancelled,
 		"deleted_drafts": deleted_drafts,
 		"simple": simple_summary,
-		"errors": errors,
 	}

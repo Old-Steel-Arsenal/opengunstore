@@ -141,10 +141,10 @@
 		if (!$checkout || !$checkout.length || cart.$totals_section.find('.ffl-charge-exactly').length) return;
 		var $row = $(
 			'<div class="ffl-charge-exactly" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0 8px">'
-			+ '<div>' + __('Charge exactly') + '</div>'
-			+ '<input type="number" class="form-control input-xs ffl-charge-exactly-input" step="0.01" min="0" '
-			+ 'style="width:120px; text-align:right" placeholder="' + __('total incl. tax') + '" '
-			+ 'title="' + __('Type the total the customer pays; line prices are worked back from it before tax.') + '">'
+			+ '<label for="ffl-charge-exactly" style="margin:0">' + __('Charge exactly') + '</label>'
+			+ '<input type="number" id="ffl-charge-exactly" class="form-control input-xs ffl-charge-exactly-input" step="0.01" min="0" '
+			+ 'style="width:120px; text-align:right" '
+			+ 'title="' + __('The total the customer pays, tax included. The line prices are worked back from it.') + '">'
 			+ '</div>');
 		$checkout.before($row);
 		var $input = $row.find('input');
@@ -154,14 +154,15 @@
 			var pos = window.cur_pos;
 			if (!pos || !(target > 0)) return;
 			if (pos.settings && pos.settings.allow_rate_change === 0) {
-				frappe.show_alert({ message: __('This POS Profile does not allow rate changes.'), indicator: 'orange' });
+				frappe.show_alert({ message: __('Prices cannot be changed on this register.'), indicator: 'orange' });
 				return;
 			}
-			if (pos.frm && pos.frm.doc && pos.frm.doc.ffl_counter_order) {
+			var handsOver = pos.frm && pos.frm.doc && (pos.frm.doc.ffl_counter_order || pos.frm.doc.gunbroker_order);
+			if (handsOver) {
 				// A counter pickup's 4473 ticket carries no money — the sale is on the
 				// order it hands over. Pricing it would charge the customer twice.
-				frappe.show_alert({ message: __('This is a pickup ticket for {0} — the money is on that order.',
-					[pos.frm.doc.ffl_counter_order]), indicator: 'orange' });
+				frappe.show_alert({ message: __('Take no payment. This is a pickup ticket for {0}.',
+					[handsOver]), indicator: 'orange' });
 				return;
 			}
 			var currency = pos.frm && pos.frm.doc && pos.frm.doc.currency;
@@ -169,7 +170,7 @@
 			apply(pos, target, cint(frappe.sys_defaults.disable_rounded_total))
 				.then(function (landed) {
 					if (landed != null && Math.abs(flt(landed) - target) >= 0.005) {
-						frappe.show_alert({ message: __('Landed on {0}, not {1} — adjust a line by hand.',
+						frappe.show_alert({ message: __('The total is {0} instead of {1}. Change one line price by hand.',
 							[format_currency(landed, currency), format_currency(target, currency)]), indicator: 'orange' });
 					}
 				})

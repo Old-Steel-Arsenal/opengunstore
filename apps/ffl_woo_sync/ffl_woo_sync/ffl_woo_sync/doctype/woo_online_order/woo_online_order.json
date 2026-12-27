@@ -24,6 +24,7 @@
   "utm_campaign",
   "placed_at",
   "section_lines",
+  "items_changed",
   "lines",
   "section_serials",
   "serials",
@@ -31,6 +32,7 @@
   "currency",
   "order_total",
   "total_tax",
+  "tax_by_rate",
   "col_amounts_1",
   "shipping_total",
   "discount_total",
@@ -79,7 +81,8 @@
    "label": "Woo Order ID",
    "no_copy": 1,
    "read_only": 1,
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "default": "Pending Fulfillment",
@@ -120,7 +123,7 @@
    "read_only": 1
   },
   {
-   "description": "Revenue is recognised on this date, even if the booking job runs later.",
+   "description": "Revenue is booked on this date.",
    "fieldname": "transferred_at",
    "fieldtype": "Datetime",
    "label": "Transferred At",
@@ -199,8 +202,14 @@
   },
   {
    "fieldname": "section_lines",
-   "fieldtype": "Section Break",
-   "label": "Order Lines"
+   "fieldtype": "Section Break"
+  },
+  {
+   "depends_on": "items_changed",
+   "fieldname": "items_changed",
+   "fieldtype": "Small Text",
+   "label": "Changed on WooCommerce",
+   "read_only": 1
   },
   {
    "fieldname": "lines",
@@ -210,11 +219,10 @@
   },
   {
    "fieldname": "section_serials",
-   "fieldtype": "Section Break",
-   "label": "Firearm Serials"
+   "fieldtype": "Section Break"
   },
   {
-   "description": "One row per firearm; Confirmed Serial is what ships, blank until entered in WooCommerce.",
+   "description": "Confirmed Serial is the gun that ships. It is entered in WooCommerce.",
    "fieldname": "serials",
    "fieldtype": "Table",
    "label": "Firearm Serials",
@@ -243,6 +251,14 @@
    "fieldtype": "Currency",
    "label": "Total Tax",
    "options": "currency",
+   "read_only": 1
+  },
+  {
+   "description": "What WooCommerce charged under each of its tax rates (JSON).",
+   "fieldname": "tax_by_rate",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Tax by Rate",
    "read_only": 1
   },
   {
@@ -275,7 +291,7 @@
   },
   {
    "default": "0",
-   "description": "Set from the licence number (Type 03): the order ships to the buyer and staff verify the licence at dispose.",
+   "description": "Type 03 license: the gun ships to the buyer, and staff verify the license when they dispose it.",
    "fieldname": "is_cr_transfer",
    "fieldtype": "Check",
    "label": "C&R (03) Transfer",
@@ -351,17 +367,16 @@
    "depends_on": "eval:doc.is_cr_transfer",
    "fieldname": "section_cr",
    "fieldtype": "Section Break",
-   "label": "C&R Verification (staff-entered at dispose)"
+   "label": "C&R Verification"
   },
   {
-   "description": "Exactly as printed on the collector's licence; it becomes the FastBound contact's license name.",
    "fieldname": "cr_contact_name",
    "fieldtype": "Data",
    "label": "Collector Name (as printed on license)",
    "length": 140
   },
   {
-   "description": "Read off the licence copy at dispose; never pre-filled, because a licence may have lapsed since last time.",
+   "description": "Read it off the license copy every time. It may have lapsed.",
    "fieldname": "cr_license_expiry",
    "fieldtype": "Date",
    "label": "C&R License Expiration"
@@ -369,7 +384,7 @@
   {
    "fieldname": "cr_premise_street",
    "fieldtype": "Data",
-   "label": "Licensed Premises — Address 1",
+   "label": "Licensed Premises Address",
    "length": 140
   },
   {
@@ -425,7 +440,7 @@
    "fieldtype": "Data",
    "label": "Ship To Name",
    "read_only": 1,
-   "description": "To correct the address, fix it on WooCommerce; it re-syncs while the order awaits routing."
+   "description": "Correct the address on WooCommerce. It updates here until the order is routed."
   },
   {
    "fieldname": "ship_to_line1",
@@ -463,11 +478,10 @@
   },
   {
    "fieldname": "section_refunds",
-   "fieldtype": "Section Break",
-   "label": "WooCommerce Refunds"
+   "fieldtype": "Section Break"
   },
   {
-   "description": "Refunds pulled from WooCommerce; the web Sales Invoice is booked at the order total minus these.",
+   "description": "The Sales Invoice is booked at the order total minus these.",
    "fieldname": "refunds",
    "fieldtype": "Table",
    "label": "Refunds",
@@ -475,7 +489,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order",

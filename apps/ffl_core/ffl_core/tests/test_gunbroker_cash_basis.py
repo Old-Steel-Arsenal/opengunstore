@@ -128,7 +128,7 @@ class CancellationIsNotTheSameThingAsRefund(FrappeTestCase):
 		# as UTC would move a December cancellation into January.
 		order = _order(received="2026-12-28", cancel="2026-12-31 23:30:00")
 		self.assertEqual(cb._cancel_note(order, "2026-12-31"),
-			"Cancelled — refund pending")
+			"Cancelled, refund pending")
 
 	def test_a_cancellation_after_period_end_is_labelled_as_such(self):
 		order = _order(received="2026-12-28", cancel="2027-01-04 09:00:00")
@@ -1449,10 +1449,10 @@ class TheThreeStatementsAtTheTop(FrappeTestCase):
 		# distrust the page the first time it happened.
 		text = cb._preamble("2026-12-31")
 		self.assertIn("provided no ledger row", text)
-		self.assertIn("si_outstanding", text)
+		self.assertIn("unpaid invoice", text)
 
 	def test_the_as_of_rerun_promise_is_stated(self):
-		self.assertIn("as-of", cb._preamble("2026-12-31"))
+		self.assertIn("as of", cb._preamble("2026-12-31"))
 		self.assertIn("2026-12-31", cb._preamble("2026-12-31"))
 
 	def test_the_opening_and_closing_columns_are_explained(self):
@@ -1540,7 +1540,7 @@ class TheFiltersRefuseWhatTheyCannotAnswer(FrappeTestCase):
 	def test_a_missing_period_end_is_refused(self):
 		with self.assertRaises(Exception) as caught:
 			cb._validate(frappe._dict({"period_start": "2026-12-01"}))
-		self.assertIn("as-of", str(caught.exception))
+		self.assertIn("as of", str(caught.exception))
 
 	def test_a_missing_period_start_is_refused(self):
 		with self.assertRaises(Exception) as caught:

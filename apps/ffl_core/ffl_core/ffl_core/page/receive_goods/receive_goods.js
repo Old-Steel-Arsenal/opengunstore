@@ -72,6 +72,7 @@ function rgLineCostGap(line, ctx) {
 	const reason = (line.zero_cost_reason || '').trim();
 	const note = (line.zero_cost_note || '').trim();
 	if (rate < 0) return 'negative';
+	if (rate > 0 && rgIsConsignmentAcquisitionType(ctx && ctx.acquisition_type)) return 'cost_on_consignment';
 	// A price and an "it was free" tick contradict each other; trust neither.
 	if (rate > 0) return confirmed ? 'cost_with_free_tick' : '';
 	// rate == 0 — the fork this whole guard exists for. The store never bought a
@@ -85,6 +86,26 @@ function rgLineCostGap(line, ctx) {
 	// above. The server checks it, for the callers that are not this page.
 	if (reason === RG_ZERO_COST_OTHER && !note) return 'other_needs_note';
 	return '';
+}
+
+// The cost a new card opens with. A consignor's gun opens at $0: the store is not buying it.
+function rgOpeningCost(item, cand, acquisitionType) {
+	if (rgIsConsignmentAcquisitionType(acquisitionType)) return 0;
+	return (cand && cand.unit_cost) || item.last_rate || 0;
+}
+
+// What the distributor catalog asks for an item picked from the list that the store never bought: the list
+// carries only the item's own last cost, so the lookup a scan uses is asked once. 0 without an answer.
+async function rgCatalogCost(item, xcall) {
+	if (item._source !== 'local' || item.last_rate) return 0;
+	const found = await xcall('ffl_core.api.receive_goods.lookup_item', { scan: item.item_code }).catch(() => null);
+	// An item code can also be another item's barcode.
+	return (found && found.item_code === item.item_code && found.last_rate) || 0;
+}
+
+// The date to show: one someone picked stays, the one the page filled in itself moves on to today.
+function rgFreshDate(value, filled, today) {
+	return !value || value === filled ? today : value;
 }
 
 // Parcels an extension receives itself (gunstore.extensions `incomingShipments`), listed in
@@ -285,6 +306,7 @@ if (typeof frappe !== 'undefined') {
 	// route_options.distributor_order; the page stays loaded between visits, so
 	// the hand-over is read on every show, not only on load.
 	frappe.pages['receive-goods'].on_page_show = function (wrapper) {
+		wrapper.receive_goods_app?._freshenDate();
 		wrapper.receive_goods_app?._stageFromRoute();
 		// Back from an extension's own receive page: what was received there is off the list.
 		if (wrapper.receive_goods_app?.shipmentGroups) wrapper.receive_goods_app._loadShipments();
@@ -303,261 +325,121 @@ class ReceiveGoodsApp {
 		this.$body = $(`
 			<div class="ffl-receive">
 				<style>
-					/* The incoming panel lives in a Dialog, which is appended to <body> —
-					   outside .ffl-receive — so it carries its own class. */
-					.ffl-incoming .incoming-group { margin-bottom: 10px; }
-					.ffl-incoming .incoming-group > .head { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; }
-					.ffl-incoming .incoming-order { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--border-color); font-size: 12px; }
-					.ffl-incoming .incoming-order .grow { flex: 1; }
-					.ffl-receive .line-summary.staged td { opacity: .6; }
-					.ffl-receive .bucket-tag { font-size: 11px; color: var(--green-700); }
 					.ffl-receive { max-width: 900px; margin: 0 auto; padding: 4px 0 80px; }
-					.ffl-receive .section {
-						background: var(--card-bg);
-						border: 1px solid var(--border-color);
-						border-radius: 8px;
-						padding: 18px 20px;
-						margin-bottom: 14px;
-					}
-					.ffl-receive .section h3 {
-						margin: 0 0 14px 0;
-						font-size: 15px;
-						font-weight: 600;
-					}
+					.ffl-receive .section { border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+						padding: 16px 20px 4px; margin-bottom: 16px; }
+					.ffl-receive h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
 					/* margin 0 cancels Bootstrap's -15px .row gutter so fields line up with the heading. */
-					.ffl-receive .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; margin-left: 0; margin-right: 0; }
-					.ffl-receive .row.cols-3 { grid-template-columns: 2fr 1fr 1fr; }
-					.ffl-receive .row.cols-3-even { grid-template-columns: 1fr 1fr 1fr; }
-					.ffl-receive .row.cols-4 { grid-template-columns: 2fr 1fr 2fr 1fr; }
-					.ffl-receive #row-individual-address { grid-template-columns: 2fr 1.5fr 1fr 1fr; }
-					/* Individual seller hides Supplier: Source | Type take the row instead of leaving a blank third. */
-					.ffl-receive .row.cols-3-even:has(> #row-ffl-supplier[style*="none"]) { grid-template-columns: 1fr 1fr; }
-					/* Notes has no label of its own (the card heading says it); drop the blank label line. */
-					.ffl-receive #f-notes .clearfix { display: none; }
-					/* format_currency wraps the amount in a block div; keep it on the Total line. */
-					.ffl-receive .total-bar .total { white-space: nowrap; }
-					.ffl-receive .total-bar #total > div { display: inline; }
-					@media (max-width: 600px) {
-						.ffl-receive .row.cols-3-even { grid-template-columns: 1fr; }
-						.ffl-receive .row.cols-4, .ffl-receive #row-individual-address { grid-template-columns: 1fr 1fr; }
-						.ffl-receive #row-individual-address > :nth-child(-n+2) { grid-column: 1 / -1; }
-						.ffl-receive #row-ffl-transfer { grid-template-columns: 1fr; }
-						.ffl-receive > div.submit-bar { padding-left: 12px; padding-right: 12px; }
-						.ffl-receive .submit-bar { flex-wrap: wrap; }
-						.ffl-receive .submit-bar #readiness { flex-basis: 100%; }
-					}
-					.ffl-receive .lines {
-						margin-top: 12px;
-						border: 1px solid var(--border-color);
-						border-radius: 6px;
-						overflow: hidden;
-					}
-					.ffl-receive .lines table { width: 100%; border-collapse: collapse; }
-					.ffl-receive .lines th, .ffl-receive .lines td {
-						padding: 8px 10px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; vertical-align: top;
-					}
-					.ffl-receive .lines th { background: var(--bg-light-gray); text-align: left; font-weight: 600; }
-					.ffl-receive .lines tr:last-child td { border-bottom: none; }
-					.ffl-receive .lines .firearm-mark {
-						display: inline-block; background: var(--blue-100); color: var(--blue-700);
-						padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-right: 6px;
-					}
-					.ffl-receive .lines .serials { color: var(--text-muted); font-size: 11px; margin-top: 2px; }
-					.ffl-receive .lines .right { text-align: right; }
-					.ffl-receive .pending {
-						background: var(--highlight-color);
-						border: 1px dashed var(--blue-300);
-						border-radius: 6px;
-						padding: 14px;
-						margin-top: 12px;
-					}
-					.ffl-receive .pending .row { margin-bottom: 8px; }
-					.ffl-receive .total-bar {
-						display: flex; justify-content: space-between; align-items: center;
-						padding: 12px 0; font-size: 14px; font-weight: 600;
-						border-top: 1px solid var(--border-color); margin-top: 10px;
-					}
-					.ffl-receive .total-bar .total { font-size: 18px; }
-					.ffl-receive .submit-bar {
-						position: sticky; bottom: 0;
-						background: var(--card-bg);
-						border-top: 1px solid var(--border-color);
-						padding: 12px 0;
-						margin-top: 18px;
-						display: flex; justify-content: space-between; align-items: center;
-						gap: 12px;
-					}
-					.ffl-receive .scanner-input input { font-size: 16px !important; }
-					.ffl-receive .helper { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-					.ffl-receive .btn-remove {
-						background: none; border: none; color: var(--red-500);
-						cursor: pointer; padding: 0 4px;
-					}
+					.ffl-receive .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; margin: 0; }
+					.ffl-receive .row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+					.ffl-receive .row.names { grid-template-columns: 2fr 1fr 2fr 1fr; }
+					.ffl-receive .row.address { grid-template-columns: 2fr 1.5fr 1fr 1fr; }
+					/* An individual seller hides Supplier: Source and Type take the row. */
+					.ffl-receive .row:has(> #row-ffl-supplier[style*="none"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+					.ffl-receive .helper { color: var(--text-muted); }
+					.ffl-receive .warn { color: var(--orange-600); }
+					.ffl-receive #p-serial-note { margin-bottom: 12px; }
+					/* What is still empty is said beside Submit, not in red on a form nobody has filled in yet. */
+					.ffl-receive .has-error-mandatory input { border-color: transparent !important; }
 					.ffl-receive .scan-wrap { position: relative; }
-					.ffl-receive .scan-input { position: relative; }
-					.ffl-receive .typeahead {
-						position: absolute;
-						top: 100%; left: 0; right: 0;
-						z-index: 100;
-						background: var(--card-bg);
-						border: 1px solid var(--border-color);
-						border-radius: 6px;
-						box-shadow: 0 8px 24px rgba(0,0,0,0.08);
-						max-height: 320px;
-						overflow-y: auto;
-						margin-top: 4px;
-						display: none;
-					}
-					.ffl-receive .typeahead-row {
-						padding: 8px 12px;
-						cursor: pointer;
-						display: grid;
-						grid-template-columns: 1fr auto;
-						gap: 8px;
-						align-items: center;
-						border-bottom: 1px solid var(--border-color);
-					}
-					.ffl-receive .typeahead-row:last-child { border-bottom: none; }
-					.ffl-receive .typeahead-row:hover,
-					.ffl-receive .typeahead-row.active {
-						background: var(--fg-hover-color);
-					}
-					.ffl-receive .typeahead-row .name { font-weight: 500; }
-					.ffl-receive .typeahead-row .meta {
-						font-size: 11px;
-						color: var(--text-muted);
-					}
-					.ffl-receive .typeahead-row .right { text-align: right; }
-					.ffl-receive .typeahead-row .firearm-pill {
-						background: var(--blue-100);
-						color: var(--blue-700);
-						padding: 1px 6px;
-						border-radius: 4px;
-						font-size: 10px;
-						margin-right: 6px;
-					}
-					.ffl-receive .typeahead-empty {
-						padding: 14px; color: var(--text-muted); font-size: 12px; text-align: center;
-					}
-					.ffl-receive .typeahead-create { background: var(--bg-green); }
-					.ffl-receive .typeahead-create:hover { background: var(--bg-green); }
-					.ffl-receive .typeahead-row .thumb {
-						width: 36px; height: 36px; object-fit: cover;
-						border-radius: 4px; border: 1px solid var(--border-color);
-						margin-right: 10px; background: var(--bg-light-gray);
-					}
-					.ffl-receive .typeahead-row .thumb-wrap { display: flex; align-items: center; }
-					.ffl-receive .typeahead-row .rsr-pill {
-						background: var(--orange-100, #fde68a);
-						color: var(--orange-700, #92400e);
-						padding: 1px 6px; border-radius: 4px; font-size: 10px; margin-right: 6px;
-					}
-					.ffl-receive .typeahead-section-divider {
-						padding: 6px 12px;
-						font-size: 10px;
-						font-weight: 600;
-						color: var(--text-muted);
-						background: var(--bg-light-gray);
-						text-transform: uppercase;
-						letter-spacing: 0.5px;
-					}
+					.ffl-receive .pending { border-top: 1px solid var(--border-color); padding: 16px 0 12px; }
+					.ffl-receive .item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 12px; }
+					.ffl-receive .actions { display: flex; gap: 8px; justify-content: flex-end; }
+					.ffl-receive .lines { margin-bottom: 20px; }
+					.ffl-receive .lines table { width: 100%; }
+					.ffl-receive .lines th, .ffl-receive .lines td { padding: 8px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
+					.ffl-receive .lines th { font-weight: 400; color: var(--text-muted); }
+					.ffl-receive .lines th:first-child { width: 100%; }
+					.ffl-receive .lines tfoot td { border-bottom: 0; font-weight: 600; }
+					.ffl-receive .lines .right { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 					.ffl-receive .line-summary { cursor: pointer; }
 					.ffl-receive .line-summary:hover td { background: var(--fg-hover-color); }
-					.ffl-receive .line-summary.editing td { background: var(--highlight-color); }
-					.ffl-receive .line-edit-row td {
-						background: var(--highlight-color);
-						padding: 14px 16px !important;
-						border-top: none !important;
+					.ffl-receive .line-summary.editing td { border-bottom: 0; }
+					.ffl-receive .submit-bar { position: sticky; bottom: 0; background: var(--bg-color); border-top: 1px solid var(--border-color);
+						padding: 12px 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+					@media (max-width: 600px) {
+						.ffl-receive .section { padding: 12px 12px 4px; }
+						.ffl-receive .row.names, .ffl-receive .row.address { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+						.ffl-receive .row.three, .ffl-receive #row-ffl-transfer { grid-template-columns: minmax(0, 1fr); }
+						.ffl-receive .row.amounts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+						.ffl-receive .unit-cost { display: none; }
+						.ffl-receive .submit-bar { padding: 12px; }
 					}
-					.ffl-receive .line-edit-row .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-					.ffl-receive .line-edit-row .actions {
-						display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px;
-					}
+					/* The incoming panel is in a Dialog, outside .ffl-receive. */
+					.ffl-incoming .incoming-group { margin-bottom: 16px; }
+					.ffl-incoming .incoming-group > .head, .ffl-incoming .incoming-order { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; }
+					.ffl-incoming .incoming-order { border-top: 1px solid var(--border-color); }
+					.ffl-incoming .grow { flex: 1 1 240px; }
 				</style>
 
-				<!-- 1. SUPPLIER & SOURCE -->
 				<div class="section">
-					<h3>1. ${__('Supplier & Source')}</h3>
+					<h3>${__('Received from')}</h3>
 					<div class="row">
 						<div id="f-acquisition_source"></div>
 						<div id="f-posting_date"></div>
 					</div>
-					<div class="row cols-3-even" style="margin-top:12px">
+					<div class="row three">
 						<div id="row-ffl-supplier"><div id="f-supplier"></div></div>
 						<div id="f-source"></div>
 						<div id="f-acquisition_type"></div>
 					</div>
-					<div class="row" id="row-ffl-transfer" style="margin-top:12px">
+					<div class="row" id="row-ffl-transfer">
 						<div id="f-is_ffl_transfer"></div>
 						<div id="f-transfer_for_customer"></div>
 					</div>
-					<div class="row cols-4" id="row-individual-name" style="margin-top:12px; display:none">
-						<div id="f-seller_first_name"></div>
-						<div id="f-seller_middle_name"></div>
-						<div id="f-seller_last_name"></div>
-						<div id="f-seller_suffix"></div>
-					</div>
-					<div class="row" id="row-individual-seller" style="margin-top:12px; display:none">
-						<div id="f-seller_customer"></div>
-						<div id="f-seller_id_type"></div>
-					</div>
-					<div class="row" id="row-individual-id" style="margin-top:12px; display:none">
-						<div id="f-seller_id_number"></div>
+					<div id="row-individual" style="display:none">
+						<div class="row three">
+							<div id="f-seller_customer"></div>
+							<div id="f-seller_id_type"></div>
+							<div id="f-seller_id_number"></div>
+						</div>
+						<div class="row names">
+							<div id="f-seller_first_name"></div>
+							<div id="f-seller_middle_name"></div>
+							<div id="f-seller_last_name"></div>
+							<div id="f-seller_suffix"></div>
+						</div>
+						<div class="row address">
+							<div id="f-seller_address_line1"></div>
+							<div id="f-seller_city"></div>
+							<div id="f-seller_state"></div>
+							<div id="f-seller_zip"></div>
+						</div>
 						<div id="f-seller_id_document"></div>
 					</div>
-					<div class="row cols-4" id="row-individual-address" style="margin-top:12px; display:none">
-						<div id="f-seller_address_line1"></div>
-						<div id="f-seller_city"></div>
-						<div id="f-seller_state"></div>
-						<div id="f-seller_zip"></div>
-					</div>
-					<div class="row" id="row-consignment-commission" style="margin-top:12px; display:none">
+					<div class="row" id="row-consignment-commission" style="display:none">
 						<div id="f-consignment_commission_pct"></div>
-						<div></div>
 					</div>
 				</div>
 
-				<!-- 2. SCAN ITEMS -->
 				<div class="section">
-					<h3>2. ${__('Scan Items')}</h3>
+					<h3>${__('Items')}</h3>
 					<div class="scan-wrap">
-						<div id="f-scan" class="scan-input"></div>
+						<div id="f-scan"></div>
 						<div class="typeahead" id="typeahead"></div>
 					</div>
-
 					<div id="pending-area"></div>
-
 					<div class="lines" id="lines-area" style="display:none">
 						<table>
 							<thead>
 								<tr>
 									<th>${__('Item')}</th>
 									<th class="right">${__('Qty')}</th>
-									<th class="right">${__('Cost')}</th>
+									<th class="right unit-cost">${__('Cost')}</th>
 									<th class="right">${__('Subtotal')}</th>
 									<th></th>
 								</tr>
 							</thead>
 							<tbody id="lines-tbody"></tbody>
+							<tfoot><tr><td id="line-count"></td><td></td><td class="unit-cost"></td><td class="right" id="total"></td><td></td></tr></tfoot>
 						</table>
 					</div>
-
-					<div class="total-bar">
-						<div>${__('Lines')}: <span id="line-count">0</span></div>
-						<div class="total">${__('Total')}: <span id="total">0.00</span></div>
-					</div>
-				</div>
-
-				<!-- 3. NOTES (optional) -->
-				<div class="section">
-					<h3>3. ${__('Notes')} <span style="font-weight:400;color:var(--text-muted);font-size:12px">${__('(optional)')}</span></h3>
 					<div id="f-notes"></div>
 				</div>
 
 				<div class="submit-bar">
 					<div id="readiness" class="helper"></div>
-					<button class="btn btn-primary btn-lg" id="btn-submit" disabled>${__('Submit & Receive')}</button>
+					<button class="btn btn-primary" id="btn-submit" disabled>${__('Submit & Receive')}</button>
 				</div>
 			</div>
 		`).appendTo(this.page.body);
@@ -576,16 +458,16 @@ class ReceiveGoodsApp {
 		this.fields.scan.set_focus?.();
 	}
 
+	// A bare control in $parent. A quantity shows the decimals it has: 1, not 1.000.
+	_control($parent, df) {
+		const ctrl = frappe.ui.form.make_control({ parent: $parent.empty()[0], df, render_input: true });
+		if (df.fieldtype === 'Float') ctrl.format_for_input = (v) => (v == null ? '' : String(v));
+		ctrl.refresh();
+		return ctrl;
+	}
+
 	_buildFields() {
-		const f = (parent, opts) => {
-			const ctrl = frappe.ui.form.make_control({
-				parent: this.$body.find(parent)[0],
-				df: opts,
-				render_input: true,
-			});
-			ctrl.refresh();
-			return ctrl;
-		};
+		const f = (parent, opts) => this._control(this.$body.find(parent), opts);
 		this.fields = {
 			acquisition_source: f('#f-acquisition_source', {
 				label: __('Acquisition Source'), fieldtype: 'Select', fieldname: 'acquisition_source',
@@ -602,13 +484,12 @@ class ReceiveGoodsApp {
 			is_ffl_transfer: f('#f-is_ffl_transfer', {
 				label: __('FFL Transfer (customer\'s gun)'), fieldtype: 'Check',
 				fieldname: 'is_ffl_transfer',
-				description: __('Customer\'s gun: received at zero cost, never put up for sale.'),
+				description: __('Received at zero cost, never put up for sale.'),
 				change: () => this._onTransferChange(),
 			}),
 			transfer_for_customer: f('#f-transfer_for_customer', {
 				label: __('Transfer for Customer'), fieldtype: 'Link', options: 'Customer',
 				fieldname: 'transfer_for_customer',
-				description: __('Who picks this gun up; leave blank for store stock.'),
 				// A transfer gun arrives either way: warn about a Banned owner, never clear.
 				change: () => {
 					const cf = window.ffl && ffl.customerFlags;
@@ -616,14 +497,14 @@ class ReceiveGoodsApp {
 				},
 			}),
 			seller_first_name: f('#f-seller_first_name', {
-				label: __('Seller First Name'), fieldtype: 'Data', fieldname: 'seller_first_name',
+				label: __('Seller First Name'), fieldtype: 'Data', fieldname: 'seller_first_name', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_middle_name: f('#f-seller_middle_name', {
 				label: __('Seller Middle Name'), fieldtype: 'Data', fieldname: 'seller_middle_name',
 			}),
 			seller_last_name: f('#f-seller_last_name', {
-				label: __('Seller Last Name'), fieldtype: 'Data', fieldname: 'seller_last_name',
+				label: __('Seller Last Name'), fieldtype: 'Data', fieldname: 'seller_last_name', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_suffix: f('#f-seller_suffix', {
@@ -631,35 +512,33 @@ class ReceiveGoodsApp {
 				options: '\nJr\nSr\nII\nIII\nIV\nV\nVI',
 			}),
 			seller_customer: f('#f-seller_customer', {
-				label: __('Seller (Customer)'), fieldtype: 'Link', options: 'Customer', fieldname: 'seller_customer',
-				change: () => { this._guardCustomer('seller_customer').then((ok) => ok && this._prefillSellerName()); this._reflectReadiness(); },
+				label: __('Seller (Customer)'), fieldtype: 'Link', options: 'Customer', fieldname: 'seller_customer', reqd: 1,
+				change: () => this._onSellerChange(),
 			}),
 			seller_id_type: f('#f-seller_id_type', {
-				label: __('Seller ID Type'), fieldtype: 'Select', fieldname: 'seller_id_type',
+				label: __('Seller ID Type'), fieldtype: 'Select', fieldname: 'seller_id_type', reqd: 1,
 				options: '\nDriver License\nState ID\nPassport\nMilitary ID\nOther',
 				change: () => this._reflectReadiness(),
 			}),
 			seller_address_line1: f('#f-seller_address_line1', {
-				label: __('Street Address'), fieldtype: 'Data', fieldname: 'seller_address_line1',
-				description: __('As on the ID — ATF requires the seller\'s address in the bound book.'),
+				label: __('Street Address'), fieldtype: 'Data', fieldname: 'seller_address_line1', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_city: f('#f-seller_city', {
-				label: __('City'), fieldtype: 'Data', fieldname: 'seller_city',
+				label: __('City'), fieldtype: 'Data', fieldname: 'seller_city', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_state: f('#f-seller_state', {
-				label: __('State'), fieldtype: 'Select', fieldname: 'seller_state',
+				label: __('State'), fieldtype: 'Select', fieldname: 'seller_state', reqd: 1,
 				options: [''].concat(frappe.boot.ffl_us_states || []).join('\n'),
 				change: () => this._reflectReadiness(),
 			}),
 			seller_zip: f('#f-seller_zip', {
-				label: __('ZIP'), fieldtype: 'Data', fieldname: 'seller_zip',
+				label: __('ZIP'), fieldtype: 'Data', fieldname: 'seller_zip', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_id_number: f('#f-seller_id_number', {
-				label: __('Seller ID Number'), fieldtype: 'Data', fieldname: 'seller_id_number',
-				description: __('ATF requires this for an individual acquisition.'),
+				label: __('Seller ID Number'), fieldtype: 'Data', fieldname: 'seller_id_number', reqd: 1,
 				change: () => this._reflectReadiness(),
 			}),
 			seller_id_document: f('#f-seller_id_document', {
@@ -677,7 +556,7 @@ class ReceiveGoodsApp {
 			}),
 			consignment_commission_pct: f('#f-consignment_commission_pct', {
 				label: __('Consignment Commission %'), fieldtype: 'Percent', fieldname: 'consignment_commission_pct',
-				description: __('Store commission kept on consignment sales — pre-fills each firearm line below.'),
+				description: __('For the guns you add after this.'),
 			}),
 			posting_date: f('#f-posting_date', {
 				label: __('Date'), fieldtype: 'Date', fieldname: 'posting_date',
@@ -688,11 +567,26 @@ class ReceiveGoodsApp {
 				change: () => {},  // we handle Enter explicitly
 			}),
 			notes: f('#f-notes', {
-				label: '', fieldtype: 'Small Text', fieldname: 'notes',
+				label: __('Notes'), fieldtype: 'Small Text', fieldname: 'notes',
 			}),
 		};
-		this.fields.posting_date.set_value(frappe.datetime.now_date());
+		this._sizeTextarea(this.fields.notes, 2);
+		this._freshenDate();
 		this.fields.acquisition_source.set_value('FFL Dealer');
+	}
+
+	// A tab left open overnight must not date today's goods yesterday.
+	_freshenDate() {
+		const field = this.fields.posting_date;
+		const today = frappe.datetime.now_date();
+		const date = rgFreshDate(field.get_value(), this._filledDate || today, today);
+		if (date !== field.get_value()) field.set_value(date);
+		this._filledDate = today;
+	}
+
+	// The date to book: a date set on the box is only there a moment later, so it is worked out here.
+	_postingDate() {
+		return rgFreshDate(this.fields.posting_date.get_value(), this._filledDate, frappe.datetime.now_date());
 	}
 
 	_onAcquisitionSourceChange() {
@@ -701,7 +595,7 @@ class ReceiveGoodsApp {
 		// server uses a generic "Individual Seller" placeholder supplier.
 		const individual = this.fields.acquisition_source.get_value() === 'Individual';
 		this.$body.find('#row-ffl-supplier').toggle(!individual);
-		this.$body.find('#row-individual-name, #row-individual-seller, #row-individual-id, #row-individual-address').toggle(individual);
+		this.$body.find('#row-individual').toggle(individual);
 		// The transfer row is hidden for a private-party purchase, as the
 		// pickup-customer field was before it moved out of the supplier row: a
 		// customer transfer arrives FROM ANOTHER FFL, never from an individual
@@ -825,6 +719,20 @@ class ReceiveGoodsApp {
 		return cf.guardControl(this.fields[field]).then((ok) => { this._reflectReadiness(); return ok; });
 	}
 
+	async _onSellerChange() {
+		const before = this._seller;
+		const seller = this._seller = this.fields.seller_customer.get_value() || '';
+		this._reflectReadiness();
+		// Name, address and ID on the form are the seller's before: none of it goes
+		// into the bound book under another one.
+		if (before && before !== seller) {
+			await Promise.all(Object.keys(this.fields)
+				.filter((f) => f.startsWith('seller_') && f !== 'seller_customer')
+				.map((f) => this.fields[f].set_value('')));
+		}
+		if (await this._guardCustomer('seller_customer')) this._prefillSellerName();
+	}
+
 	_prefillSellerName() {
 		// Best-effort head start via the shared server-side splitter
 		// (ffl_core.api.trade_in.seller_defaults) — one home for the
@@ -839,6 +747,7 @@ class ReceiveGoodsApp {
 			args: { customer: cust },
 			callback: (r) => {
 				const d = r.message || {};
+				if (this.fields.seller_customer.get_value() !== cust) return;
 				if (!d.source_first_name && !d.source_last_name) return;
 				this.fields.seller_first_name.set_value(d.source_first_name || '');
 				this.fields.seller_middle_name.set_value(d.source_middle_name || '');
@@ -901,6 +810,26 @@ class ReceiveGoodsApp {
 		});
 
 		this.$body.find('#btn-submit').on('click', () => this._submitBuckets());
+		// Typed in since the card / the line editor opened (values the page fills in fire no event).
+		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
+		this.$body.find('#lines-tbody').on('input change', () => { this._lineTouched = true; });
+	}
+
+	// Would another item's card take the place of one somebody has filled in?
+	_cardInUse() {
+		if (!this.pending || !this._cardTouched) return false;
+		frappe.msgprint(__('{0} is not on the receipt yet. Add it or cancel it first.',
+			[frappe.utils.escape_html(this.pending.item_name)]));
+		return true;
+	}
+
+	_lineOpen() { return Object.keys(this._editing || {}).length > 0; }
+
+	// Would the lines be drawn again over an editor with changes in it?
+	_lineInUse() {
+		if (!this._lineTouched || !this._lineOpen()) return false;
+		frappe.msgprint(__('The changes to the open line are not saved. Save or cancel them first.'));
+		return true;
 	}
 
 	// ------------------------------------------------ scan-first
@@ -909,6 +838,7 @@ class ReceiveGoodsApp {
 	// to. One candidate → "hold it for this order?" (Enter = yes); several → pick;
 	// none → plain stock. The answer for an item is remembered for the session.
 	_matchThenShow(item, opts = {}) {
+		if (this._cardInUse()) return;
 		if (this._isTransfer() || this.fields.acquisition_source.get_value() === 'Individual') {
 			// A customer's gun / a private seller is never a distributor parcel.
 			this._showPending(item);
@@ -958,23 +888,29 @@ class ReceiveGoodsApp {
 		return rgSessionQtyFor(this.lines, this.pending, lineName);
 	}
 
+	// Where a distributor's unit goes, as plain text: "Held for Pat, order DO-1, parcel 2".
+	_bucketText(cand) {
+		const label = rgCandLabel(cand);
+		const text = rgCandKind(cand) === 'invoice' ? __('Invoice {0}', [label])
+			: cand.customer_name ? __('Held for {0}, order {1}', [cand.customer_name, label])
+			: __('Restock order {0}', [label]);
+		return cand.package_index ? `${text}, ${__('parcel {0}', [cand.package_index])}` : text;
+	}
+
 	_askBucket(item, cands) {
 		const esc = frappe.utils.escape_html;
 		const first = cands[0];
-		const who = (c) => c.customer_name
-			? `${esc(c.customer_name)} · ${esc(c.source_name)}`
-			: __('Restock');
-		const line = (c) => `${who(c)} · ${esc(c.distributor)} ${esc(c.do_name)}`
-			+ (c.package_index ? ` · ${__('parcel {0}', [c.package_index])}` : '')
-			+ ` · ${__('{0} outstanding', [c.outstanding])}`;
+		const line = (c) => esc([c.customer_name || __('Restock'), `${c.distributor} ${c.do_name}`,
+			c.package_index && __('parcel {0}', [c.package_index]),
+			__('{0} to receive', [c.outstanding])].filter(Boolean).join(', '));
 		const fields = [{
 			fieldtype: 'HTML', fieldname: 'who',
-			options: `<p><b>${esc(item.item_name)}</b> ${__('has an open order:')}</p><p>${line(first)}</p>`,
+			options: `<p><b>${esc(item.item_name)}</b></p>${cands.length > 1 ? '' : `<p>${line(first)}</p>`}`,
 		}];
 		if (cands.length > 1) {
 			fields.push({
-				fieldtype: 'Select', fieldname: 'pick', label: __('Or another order'),
-				options: cands.map((c) => c.do_name).join('\n'), default: first.do_name,
+				fieldtype: 'Select', fieldname: 'pick', label: __('Order'),
+				options: cands.map((c) => ({ value: c.do_name, label: line(c) })), default: first.do_name,
 			});
 		}
 		const d = new frappe.ui.Dialog({
@@ -988,7 +924,7 @@ class ReceiveGoodsApp {
 				this.session.choices[item.item_code] = chosen;
 				this._showPending(item, chosen);
 			},
-			secondary_action_label: __('No — into store stock'),
+			secondary_action_label: __('No, store stock'),
 			secondary_action: () => {
 				d.hide();
 				this.session.choices[item.item_code] = 'stock';
@@ -1024,32 +960,25 @@ class ReceiveGoodsApp {
 					.find((c) => !(rgCandKind(p.do_meta) === 'do' && c.do_name === p.do_meta.do_name)
 						&& (c.serials || []).some((s) => unknown.includes(s)));
 				if (other) {
-					this._serialNote(__('Serial {0} is on {1}\'s invoice — moved to that order.',
-						[unknown[0], other.do_name]), 'var(--blue-700)');
+					this._serialNote(__('Serial {0} is on order {1}. This gun was moved to that order.', [unknown[0], other.do_name]));
 					p.bucket = rgCandBucket(other); p.do_line = other.line_name; p.do_meta = other;
 					this.session.choices[p.item_code] = other;
 				} else if (mine.size) {
-					this._serialNote(__('Serial not on the distributor\'s invoice for this order — check the box label.'),
-						'var(--orange-700)');
+					this._serialNote(__('This serial is not on the distributor\'s invoice for this order. Check the box label.'));
 				}
 			},
 		});
 	}
 
-	_serialNote(text, color) {
+	_serialNote(text) {
 		let $n = this.$body.find('#p-serial-note');
-		if (!$n.length) {
-			$n = $('<div id="p-serial-note" class="helper"></div>').appendTo(this.$body.find('#p-serials-wrapper'));
-		}
-		$n.text(text).css('color', color || 'var(--text-muted)');
+		if (!$n.length) $n = $('<div id="p-serial-note" class="warn"></div>').appendTo(this.$body.find('#p-serials-wrapper'));
+		$n.text(text);
 	}
 
 	// ------------------------------------------------ incoming panel
 
-	// What is on the way lives behind a top-right button:
-	// as a page section it pushed the scan box below the fold on every receive,
-	// while being useful only when the parcel belongs to an order. The button
-	// carries the count so a waiting parcel is still visible at a glance.
+	// A button with its count, not a page section: that pushed the scan box below the fold.
 	_incomingButton(count) {
 		this.page.set_secondary_action(
 			count ? __('Incoming shipments ({0})', [count]) : __('Incoming shipments'),
@@ -1075,6 +1004,8 @@ class ReceiveGoodsApp {
 	}
 
 	_loadIncoming() {
+		const stage = this._stageOrderName;   // this answer stages the order, no later one does
+		this._stageOrderName = null;
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.list_incoming',
 			callback: (r) => {
@@ -1082,11 +1013,18 @@ class ReceiveGoodsApp {
 				this.incomingError = false;
 				this._incomingButton(this._incomingCount());
 				this._renderIncoming(this.incoming);
-				if (this._stageOrderName) this._stageOrder(this._stageOrderName);
+				if (stage) this._stageOrder(stage);
 			},
 			// Never let a failed load read as "Nothing on the way." — that is the
 			// answer that strands a customer's parcel as plain restock.
-			error: () => { this.incomingError = true; this._renderIncoming(this.incoming); },
+			error: () => {
+				this.incomingError = true;
+				this._renderIncoming(this.incoming);
+				if (stage) {
+					frappe.msgprint({ title: __('Incoming orders did not load'), indicator: 'orange',
+						message: __('{0} is not on the receipt. Open Incoming shipments and receive it from there.', [frappe.utils.escape_html(stage)]) });
+				}
+			},
 		});
 		this._loadShipments();
 	}
@@ -1115,7 +1053,7 @@ class ReceiveGoodsApp {
 		// under the notice so a clerk can still act on what was known.
 		const failed = this.incomingError || (this.shipmentGroups || []).some((g) => g.failed);
 		if (failed) {
-			$(`<div class="meta" style="color:var(--red-600)">${__('Could not load incoming orders. Showing the last known list — Refresh to retry.')}</div>`)
+			$(`<p style="color:var(--red-600)">${__('Could not load incoming orders. This list may be out of date.')}</p>`)
 				.appendTo($list);
 		} else if (!groups) {
 			$list.text(__('Loading…'));
@@ -1131,9 +1069,9 @@ class ReceiveGoodsApp {
 		(groups || []).forEach((g) => {
 			const $g = $(`<div class="incoming-group">
 				<div class="head">
-					<strong>${g.customer_name ? esc(g.customer_name) + ' · ' : ''}${esc(g.label)}</strong>
+					<strong class="grow">${g.customer_name ? esc(g.customer_name) + ', ' : ''}${esc(g.label)}</strong>
 					${g.orders.length > 1 && g.source_name
-						? `<button class="btn btn-xs btn-primary btn-load-order">${__('Receive whole order')}</button>` : ''}
+						? `<button class="btn btn-xs btn-default btn-load-order">${__('Receive whole order')}</button>` : ''}
 				</div></div>`).appendTo($list);
 			g.orders.forEach((o) => {
 				const tracking = o.tracking_numbers || [];
@@ -1142,15 +1080,14 @@ class ReceiveGoodsApp {
 				// poll: it stages through its own call and books against the invoice.
 				const isInvoice = !!o.invoice_name;
 				const $o = $(`<div class="incoming-order">
-					<div class="grow">${esc(o.distributor)} · ${isInvoice
-						? `<a href="/app/distributor-invoice/${encodeURIComponent(o.invoice_name)}">${__('Invoice')} ${esc(o.invoice_number)}</a>
-							<span class="indicator-pill orange">${__('Outside POS')}</span>`
-						: `<a href="/app/distributor-order/${encodeURIComponent(o.do_name)}">${esc(o.do_name)}</a>
-						· ${state}`}
-						· ${tracking.length ? __('tracking {0}', [esc(tracking.join(', '))]) : __('not shipped yet')}
-						· ${__('{0} of {1} outstanding', [o.outstanding, o.expected])}</div>
+					<div class="grow">${esc(o.distributor)} ${isInvoice
+						? `<a href="/app/distributor-invoice/${encodeURIComponent(o.invoice_name)}" target="_blank">${__('Invoice')} ${esc(o.invoice_number)}</a>`
+						: `<a href="/app/distributor-order/${encodeURIComponent(o.do_name)}" target="_blank">${esc(o.do_name)}</a>`}
+						<div class="text-muted">${[isInvoice ? __('Ordered outside the POS') : state,
+							tracking.length ? __('tracking {0}', [esc(tracking.join(', '))]) : __('not shipped yet'),
+							__('{0} of {1} to receive', [o.outstanding, o.expected])].join(', ')}</div></div>
 					${isInvoice ? '' : `<button class="btn btn-xs btn-default btn-poll-now">${__('Check status now')}</button>`}
-					<button class="btn btn-xs btn-primary btn-load-do">${__('Receive this parcel')}</button>
+					<button class="btn btn-xs btn-default btn-load-do">${__('Receive this parcel')}</button>
 				</div>`).appendTo($g);
 				$o.find('.btn-load-do').on('click', () => (isInvoice
 					? this._stageInvoice(o) : this._loadOrderLines(o, o.lines)));
@@ -1177,9 +1114,10 @@ class ReceiveGoodsApp {
 				: s.shipped_on ? __('shipped {0}', [frappe.datetime.str_to_user(String(s.shipped_on).slice(0, 10))])
 				: __('not shipped yet');
 			$(`<div class="incoming-order">
-				<div class="grow">${[esc(s.sender), esc(s.ref), esc(s.status), sent,
-					__('{0} of {1} outstanding', [cint(s.outstanding), cint(s.expected)])].join(' · ')}</div>
-				<button class="btn btn-xs btn-primary btn-receive-shipment">${__('Receive this parcel')}</button>
+				<div class="grow">${esc(s.sender)} ${esc(s.ref)}
+					<div class="text-muted">${[esc(s.status), sent,
+						__('{0} of {1} to receive', [cint(s.outstanding), cint(s.expected)])].filter(Boolean).join(', ')}</div></div>
+				<button class="btn btn-xs btn-default btn-receive-shipment">${__('Receive this parcel')}</button>
 			</div>`).appendTo($g).find('.btn-receive-shipment').on('click', () => {
 				if (this.incomingDialog) this.incomingDialog.hide();
 				s.onReceive();
@@ -1187,18 +1125,17 @@ class ReceiveGoodsApp {
 		});
 	}
 
-	// A Distributor Order handed over by its form's Receive button: stage its
-	// lines (once the incoming list is in hand) so the clerk confirms each gun.
+	// A Distributor Order handed over by its form's Receive button: stage its lines so the clerk
+	// confirms each gun. Always from a fresh list: this page stays loaded, the order may be newer.
 	_stageFromRoute() {
 		const name = (frappe.route_options || {}).distributor_order;
 		if (!name) return;
 		delete frappe.route_options.distributor_order;
-		if (this.incoming) this._stageOrder(name);
-		else { this._stageOrderName = name; this._loadIncoming(); }
+		this._stageOrderName = name;
+		this._loadIncoming();
 	}
 
 	_stageOrder(name) {
-		this._stageOrderName = null;
 		const order = (this.incoming || []).flatMap((g) => g.orders || []).find((o) => o.do_name === name);
 		if (!order) {
 			frappe.msgprint({ title: __('Nothing to receive'), indicator: 'orange',
@@ -1207,7 +1144,7 @@ class ReceiveGoodsApp {
 		}
 		this._loadOrderLines(order, order.lines);
 		frappe.show_alert({ indicator: 'blue',
-			message: __('{0} staged — scan each gun, check its details against the firearm, then Receive.', [name]) }, 8);
+			message: __('{0} is on the receipt. Scan each gun and check its details.', [name]) }, 8);
 	}
 
 	// An outside-POS invoice: the server matches (or creates) each line's Item and
@@ -1222,11 +1159,11 @@ class ReceiveGoodsApp {
 				if ((m.unmatched || []).length && !m.received) {
 					const esc = frappe.utils.escape_html;
 					frappe.msgprint({ title: __('Some lines could not be matched'), indicator: 'orange',
-						message: `<p>${__('No item could be found or made for these lines. Scan them as plain stock:')}</p>`
-							+ `<ul>${m.unmatched.map((u) => `<li>${esc(u.sku)} — ${esc(u.reason)}</li>`).join('')}</ul>` });
+						message: `<p>${__('Scan these as store stock:')}</p>`
+							+ `<ul>${m.unmatched.map((u) => `<li>${esc(u.sku)}: ${esc(u.reason)}</li>`).join('')}</ul>` });
 				}
 				if (m.received) {
-					frappe.show_alert({ indicator: 'green', message: __('Invoice {0} closed — only $0 lines no item matches were left.', [inv.invoice_number]) }, 8);
+					frappe.show_alert({ indicator: 'green', message: __('Invoice {0} is closed. Only $0 lines were left on it.', [inv.invoice_number]) }, 8);
 					this._loadIncoming();
 				}
 				if (!(m.lines || []).length) return;
@@ -1302,29 +1239,27 @@ class ReceiveGoodsApp {
 		if (!orders.length || this.fields.supplier.get_value() !== supplier) return;
 		const esc = frappe.utils.escape_html;
 		frappe.msgprint({
-			title: __('{0} has {1} order(s) still on the way', [esc(supplier), orders.length]),
+			title: __('{0} has {1} on the way', [esc(supplier), ffl.count(orders.length, 'order', 'orders')]),
 			indicator: 'orange',
-			message: `<p>${__('Is this parcel one of them? Receive it from Incoming shipments (top right).')}</p>`
-				+ `<ul>${orders.map((o) => `<li>${esc(o.do_name || o.invoice_number)} · ${esc(o.customer_name || __('Restock'))}</li>`).join('')}</ul>`,
+			message: `<p>${__('If this parcel is one of them, receive it from Incoming shipments.')}</p>`
+				+ `<ul>${orders.map((o) => `<li>${esc(o.do_name || o.invoice_number)}, ${esc(o.customer_name || __('Restock'))}</li>`).join('')}</ul>`,
+			primary_action: { label: __('Incoming shipments'), action: () => { frappe.hide_msgprint(); this._openIncoming(); } },
 		});
 	}
 
-	_sizeSerialsTextarea(ctrl, qty) {
-		// Default Small Text renders with 4-6 rows; for Qty=1 (the common
-		// firearm-receive case) that's a giant empty box. Clamp rows to
-		// [1, 8] so a 1-firearm receive shows a single-line textarea and a
-		// batch of 10 still fits without becoming a wall of whitespace.
-		//
-		// Frappe's textarea ships with a CSS min-height that overrides the
-		// `rows` attribute on its own, so we ALSO drive an inline height in
-		// pixels (~22px line-height + 16px padding) and unset min-height.
+	_serialsLabel(x) {
+		return x.has_serial_no ? __('Serial numbers, one per line') : __('Serial number');
+	}
+
+	_sizeTextarea(ctrl, qty) {
+		// Frappe opens a text box 150px high: one to eight rows here, one per serial number.
 		if (!ctrl || !ctrl.$input || !ctrl.$input.length) return;
 		const n = Math.max(1, Math.min(8, Math.round(parseFloat(qty) || 1)));
 		ctrl.$input
 			.attr('rows', n)
 			.css({
 				'min-height': '0',
-				height: `${n * 22 + 16}px`,
+				height: `${n * 21 + 7}px`,
 				resize: 'vertical',
 			});
 	}
@@ -1338,12 +1273,9 @@ class ReceiveGoodsApp {
 	// default, and a pre-filled number is a number nobody read off the gun.
 	// It's offered as a hint instead.
 	_yearMadeDf(itemYear) {
-		const base = __('Leave blank if unknown.');
 		return {
 			label: __('Year Made'), fieldtype: 'Int', fieldname: 'year_made',
-			description: itemYear
-				? `${base} ${__('This model\'s item record says {0}.', [itemYear])}`
-				: base,
+			description: itemYear ? __('The item record says {0}.', [itemYear]) : '',
 		};
 	}
 
@@ -1358,23 +1290,23 @@ class ReceiveGoodsApp {
 		});
 	}
 
-	// Kernel code → what the receiver should do about it. Kept beside the arms
-	// it words so a new arm cannot ship without one. Deliberately says what to
-	// DO, not what is wrong: the whole point of asking here rather than after
-	// Submit is that the card is still open and fixable.
+	// rgLineCostGap's code -> what the receiver should do about it.
 	_costGapMessage(code) {
 		return {
 			negative: __('Cost cannot be negative.'),
-			cost_with_free_tick: __('This line carries a cost, so it was not free — '
-				+ 'clear the cost, or untick <b>Cost really was $0</b>.'),
-			unconfirmed_zero: __('Enter what the store paid. If the gun really was free, '
-				+ 'tick <b>Cost really was $0</b> and pick a reason — a $0 nobody confirmed '
-				+ 'cannot be told apart from a cost nobody looked up.'),
-			no_reason: __('Pick a reason for the $0 cost, so a later stock-cost audit '
-				+ 'does not have to ask.'),
-			other_needs_note: __('Reason "{0}" needs one line saying what actually happened.',
-				[RG_ZERO_COST_OTHER]),
+			cost_on_consignment: __('A gun on consignment costs the store $0. If the store bought it, set Acquisition Type to Purchase.'),
+			cost_with_free_tick: __('This line has a cost. Clear it, or untick <b>Cost really was $0</b>.'),
+			unconfirmed_zero: __('Enter what the store paid. If it paid nothing, tick <b>Cost really was $0</b> and pick a reason.'),
+			no_reason: __('Pick a reason for the $0 cost.'),
+			other_needs_note: __('Write what happened. The reason "{0}" needs a note.', [RG_ZERO_COST_OTHER]),
 		}[code] || __('Enter a cost for this line.');
+	}
+
+	// What stops these serials, in words; '' when nothing does.
+	_serialGapMessage(gap, qty, serials) {
+		if (!gap) return '';
+		if (gap !== 'need_count') return __('A used firearm is one unit with one serial number.');
+		return __('{0} needed, {1} entered.', [ffl.count(Math.round(qty), 'serial number', 'serial numbers'), serials.length]);
 	}
 
 	// The zero-cost trio — tick → reason → note — built identically on the
@@ -1396,20 +1328,20 @@ class ReceiveGoodsApp {
 		trio.confirmed = fp(sel.confirmed, {
 			label: __('Cost really was $0'), fieldtype: 'Check',
 			fieldname: 'zero_cost_confirmed',
-			description: __('Only when the store truly paid nothing (gift, promo, warranty replacement), not for a cost nobody has looked up yet.'),
+			description: __('Only for a gift, promotion or warranty replacement. Look up a cost you do not know.'),
 			change: resync,
 		});
 		trio.reason = fp(sel.reason, {
-			label: __('Zero Cost Reason'), fieldtype: 'Select',
+			label: __('Zero Cost Reason'), fieldtype: 'Select', reqd: 1,
 			fieldname: 'zero_cost_reason',
 			options: ['', ...RG_ZERO_COST_REASONS].join('\n'),
 			change: resync,
 		});
 		trio.note = fp(sel.note, {
-			label: __('What happened'), fieldtype: 'Small Text',
+			label: __('What happened'), fieldtype: 'Small Text', reqd: 1,
 			fieldname: 'zero_cost_note',
-			description: __('Required for "{0}".', [RG_ZERO_COST_OTHER]),
 		});
+		this._sizeTextarea(trio.note, 2);
 		// Asked only where a confirmation can change the answer: not on a
 		// transfer (the server forces $0), not on a consignment intake (a
 		// consignor's $0 needs no confirming), and not once a real cost is typed.
@@ -1459,16 +1391,26 @@ class ReceiveGoodsApp {
 		return trio;
 	}
 
+	// The staged row of this order line that a scan confirms next: one saved in the line editor goes last.
+	_stagedLine(lineName) {
+		const rows = this.lines.filter((l) => l.staged && !l.ticked && l.do_line === lineName);
+		return rows.find((l) => !l.edited) || rows[0];
+	}
+
 	// `cand` = the open-order candidate this unit is held for (match_incoming
 	// shape), or null for plain stock.
 	_showPending(item, cand = null) {
+		if (this._cardInUse()) return;
+		const staged = cand && this._stagedLine(cand.line_name);
+		this._cardTouched = false;
+		this._freshenDate();
 		this.pending = {
 			item_code: item.item_code,
 			item_name: item.item_name,
 			is_firearm: item.is_firearm,
 			has_serial_no: item.has_serial_no,
-			qty: item.has_serial_no ? 1 : 1,
-			rate: cand ? (cand.unit_cost || item.last_rate || 0) : (item.last_rate || 0),
+			qty: staged ? staged.qty : 1,   // adding the card replaces the row's quantity
+			rate: rgOpeningCost(item, cand, this.fields.acquisition_type.get_value()),
 			bucket: cand ? rgCandBucket(cand) : 'stock',
 			do_line: cand ? cand.line_name : null,
 			do_meta: cand,
@@ -1499,65 +1441,51 @@ class ReceiveGoodsApp {
 		const $area = this.$body.find('#pending-area');
 		$area.html(`
 			<div class="pending" id="pending-card">
-				<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-					<div>
-						${item.is_firearm ? `<span style="background:var(--blue-100);color:var(--blue-700);padding:1px 6px;border-radius:4px;font-size:11px;margin-right:6px">${__('FIREARM')}</span>` : ''}
-						<a href="/app/item/${encodeURIComponent(item.item_code)}" target="_blank" style="color:inherit"><strong>${frappe.utils.escape_html(item.item_name)}</strong></a>
-						<span style="color:var(--text-muted)">(<a href="/app/item/${encodeURIComponent(item.item_code)}" target="_blank" style="color:inherit">${frappe.utils.escape_html(item.item_code)}</a>)</span>
-					</div>
-					<button class="btn btn-xs btn-secondary" id="btn-cancel-pending">${__('Cancel')}</button>
+				<div class="item-head">
+					<a href="/app/item/${encodeURIComponent(item.item_code)}" target="_blank"><strong>${frappe.utils.escape_html(item.item_name)}</strong></a>
+					<span class="helper">${frappe.utils.escape_html(item.item_code)}</span>
+					${cand ? `<span>${frappe.utils.escape_html(this._bucketText(cand))}</span>
+						<button type="button" class="btn btn-xs btn-default" id="p-rechoose">${__('Change')}</button>` : ''}
 				</div>
-				${cand
-					? `<div class="helper bucket-tag">→ ${rgCandKind(cand) === 'invoice' ? __('invoice') : `${__('hold for')} ${frappe.utils.escape_html(cand.customer_name || __('Restock'))}`} · ${frappe.utils.escape_html(rgCandLabel(cand))}${cand.package_index ? ' · ' + __('parcel {0}', [cand.package_index]) : ''} <a href="#" id="p-rechoose">${__('change')}</a></div>`
-					: `<div class="helper">→ ${__('store stock')}</div>`}
-				<div class="row" style="grid-template-columns:1fr 1fr 1fr">
+				<div class="row three amounts">
 					<div id="p-qty"></div>
 					<div id="p-rate"></div>
 					<div id="p-sell_price"></div>
 				</div>
-				<div id="p-zero-cost-wrapper" style="display:none; margin-top:8px">
+				<div id="p-zero-cost-wrapper" style="display:none">
 					<div id="p-zero_cost_confirmed"></div>
-					<div class="row" id="p-zero-cost-detail" style="display:none; margin-top:8px">
+					<div class="row" id="p-zero-cost-detail" style="display:none">
 						<div id="p-zero_cost_reason"></div>
 						<div id="p-zero_cost_note"></div>
 					</div>
 				</div>
-				<div id="p-consignment-wrapper" style="display:${showConsignment ? 'block' : 'none'}; margin-top:8px">
+				<div id="p-consignment-wrapper" style="display:${showConsignment ? 'block' : 'none'}">
 					<div id="p-consignment_commission_pct"></div>
 				</div>
-				<div id="p-firearm-wrapper" style="display:${item.is_firearm ? 'block' : 'none'}; margin-top: 8px">
-					<div class="row"><div id="p-manufacturer"></div><div id="p-model_name"></div></div>
-					<div class="row" style="margin-top:8px"><div id="p-firearm_type"></div><div id="p-caliber"></div></div>
-					<div class="row" style="margin-top:8px"><div id="p-importer"></div><div></div></div>
-					<div class="row" style="margin-top:8px"><div id="p-is_antique"></div><div id="p-year_made"></div></div>
-					<div class="helper">${__('Check these against the gun; they go in the bound book.')}</div>
+				<div class="row">
+					<div id="p-serials-wrapper" style="display:${rgNeedsSerials(item) ? 'block' : 'none'}">
+						<div id="p-serials"></div>
+						<div id="p-no_serial"></div>
+					</div>
+					<div id="p-storage-wrapper" style="display:${this._isTransfer() ? 'none' : 'block'}">
+						<div id="p-storage"></div>
+					</div>
 				</div>
-				<div id="p-serials-wrapper" style="display:${rgNeedsSerials(item) ? 'block' : 'none'}; margin-top: 8px">
-					<div id="p-serials"></div>
-					<div class="helper">${__(item.has_serial_no ? 'One serial per line — count must match Qty.' : 'Single serial (used firearm — qty fixed at 1).')}</div>
-					<div id="p-no_serial"></div>
+				<div id="p-firearm-wrapper" style="display:${item.is_firearm ? 'block' : 'none'}">
+					<p>${__('Check these against the gun. They go in the bound book.')}</p>
+					<div class="row three"><div id="p-manufacturer"></div><div id="p-model_name"></div><div id="p-firearm_type"></div>
+						<div id="p-caliber"></div><div id="p-importer"></div></div>
+					<div class="row"><div id="p-is_antique"></div><div id="p-year_made"></div></div>
 				</div>
-				<div id="p-storage-wrapper" style="margin-top: 8px; display:${this._isTransfer() ? 'none' : 'block'}">
-					<div id="p-storage"></div>
-				</div>
-				<div id="p-service-wrapper" style="margin-top: 8px">
-					<div id="p-service"></div>
-				</div>
-				<div style="margin-top:12px; text-align:right">
+				<div id="p-service"></div>
+				<div class="actions">
+					<button class="btn btn-default" id="btn-cancel-pending">${__('Cancel')}</button>
 					<button class="btn btn-primary" id="btn-add-pending">${__('Add to Receipt')}</button>
 				</div>
 			</div>
-		`);
+			`);
 
-		const fp = (parent, opts) => {
-			const ctrl = frappe.ui.form.make_control({
-				parent: $area.find(parent)[0],
-				df: opts,
-				render_input: true,
-			});
-			ctrl.refresh();
-			return ctrl;
-		};
+		const fp = (parent, opts) => this._control($area.find(parent), opts);
 		this.pending.qtyCtrl = fp('#p-qty', {
 			label: __('Qty'), fieldtype: 'Float', fieldname: 'qty', reqd: 1,
 			change: () => {
@@ -1571,7 +1499,10 @@ class ReceiveGoodsApp {
 				}
 				// Shrink/grow the serial number textarea to match qty so it's
 				// not a 6-line box for a single firearm.
-				this._sizeSerialsTextarea(this.pending.serialsCtrl, this.pending.qty);
+				this._sizeTextarea(this.pending.serialsCtrl, this.pending.qty);
+				if (this.pending.storageCtrl && rgNeedsSerials(item)) {
+					this.pending.storageCtrl.set_description(this.pending.qty > 1 ? __('The other guns fill the next free slots.') : '');
+				}
 			},
 		});
 		this.pending.qtyCtrl.set_value(this.pending.qty);
@@ -1581,9 +1512,6 @@ class ReceiveGoodsApp {
 			label: __('Cost'), fieldtype: 'Currency', fieldname: 'rate',
 			reqd: transferMode ? 0 : 1,
 			read_only: transferMode ? 1 : 0,
-			description: transferMode
-				? __('A transfer is received at zero cost.')
-				: '',
 			change: () => {
 				this.pending.rate = parseFloat(this.pending.rateCtrl.get_value()) || 0;
 				// Typing a real cost retires the "was it free?" question (and
@@ -1614,11 +1542,7 @@ class ReceiveGoodsApp {
 		this.pending.sellPriceCtrl = fp('#p-sell_price', {
 			label: __('Sell Price'), fieldtype: 'Currency', fieldname: 'sell_price',
 			read_only: transferMode ? 1 : 0,
-			description: transferMode
-				? __('A transfer records no price.')
-				: (perGunPrice
-					? __('Leave blank if not priced yet.')
-					: __('Becomes the item\'s selling price.')),
+			description: transferMode || perGunPrice ? '' : __('Becomes the item\'s selling price.'),
 			change: () => { this.pending.sell_price = parseFloat(this.pending.sellPriceCtrl.get_value()) || 0; },
 		});
 		// A transfer records no price at all (no price can be entered). The server
@@ -1637,7 +1561,6 @@ class ReceiveGoodsApp {
 		if (showConsignment) {
 			this.pending.consignmentCommissionCtrl = fp('#p-consignment_commission_pct', {
 				label: __('Consignment Commission %'), fieldtype: 'Percent', fieldname: 'consignment_commission_pct',
-				description: __('Store commission kept on this gun. Pre-filled from the store default; override if needed.'),
 				change: () => { this.pending.consignment_commission_pct = parseFloat(this.pending.consignmentCommissionCtrl.get_value()) || 0; },
 			});
 			const seed = parseFloat(this.fields.consignment_commission_pct.get_value()) || 0;
@@ -1647,7 +1570,7 @@ class ReceiveGoodsApp {
 
 		if (rgNeedsSerials(item)) {
 			this.pending.serialsCtrl = fp('#p-serials', {
-				label: __('Serial Number(s)'), fieldtype: 'Small Text', fieldname: 'serials', reqd: 1,
+				label: this._serialsLabel(item), fieldtype: 'Small Text', fieldname: 'serials', reqd: 1,
 				change: () => {
 					const raw = this.pending.serialsCtrl.get_value() || '';
 					this.pending.serials = raw.split('\n').map(s => s.trim()).filter(Boolean);
@@ -1656,7 +1579,7 @@ class ReceiveGoodsApp {
 			});
 			// Default Small Text renders 4-6 rows; for Qty=1 (the common case)
 			// that's a huge empty box. Size it to fit the current Qty.
-			this._sizeSerialsTextarea(this.pending.serialsCtrl, this.pending.qty);
+			this._sizeTextarea(this.pending.serialsCtrl, this.pending.qty);
 			if (rgCanLackSerial(this.pending)) this.pending.noSerialCtrl = this._noSerialCheck($area.find('#p-no_serial'), 0);
 		}
 
@@ -1684,7 +1607,7 @@ class ReceiveGoodsApp {
 			this.pending.caliberCtrl.set_value(this.pending.caliber);
 			this.pending.importerCtrl = fp('#p-importer', {
 				label: __('Importer'), fieldtype: 'Data', fieldname: 'importer',
-				description: __('For imported firearms; leave blank if domestic.'),
+				description: __('Imported guns only.'),
 				change: () => { this.pending.importer = this.pending.importerCtrl.get_value() || ''; },
 			});
 			this.pending.importerCtrl.set_value(this.pending.importer);
@@ -1718,7 +1641,7 @@ class ReceiveGoodsApp {
 				// Item already has bound-book firearms — antique can't be set here.
 				this.pending.antiqueCtrl.$input && this.pending.antiqueCtrl.$input.prop('disabled', true);
 				$area.find('#p-is_antique').append(
-					`<div class="helper" style="color:var(--text-muted)">${__('Already in the bound book — cannot be marked Antique (a booked gun leaves only via a disposition).')}</div>`);
+					`<div class="helper">${__('This item has guns in the bound book, so it cannot be marked antique.')}</div>`);
 			}
 		}
 
@@ -1735,7 +1658,6 @@ class ReceiveGoodsApp {
 		pending.storageCtrl = fp('#p-storage', {
 			label: __('Storage location'), fieldtype: 'Link', options: 'Storage Location',
 			fieldname: 'storage_location',
-			description: isGun ? __('Several guns on one line fill the next free slots.') : '',
 			get_query: () => ({
 				query: 'ffl_core.api.storage.location_query',
 				filters: isGun ? { only_free: 1 } : { kind: 'Open' },
@@ -1749,6 +1671,15 @@ class ReceiveGoodsApp {
 				}
 			},
 		});
+		const lacksCost = () => this.pending === pending && pending.zeroCost.isAsked()
+			&& !pending.zeroCost.read().zero_cost_confirmed;
+		if (lacksCost()) {
+			rgCatalogCost(item, frappe.xcall).then((cost) => {
+				if (!cost) return;
+				item.last_rate = cost;   // the next card of this pick ("change") opens with it
+				if (lacksCost()) pending.rateCtrl.set_value(cost);
+			});
+		}
 		this._suggestLocation(isGun).then((name) => {
 			if (name && this.pending === pending && !pending.storage_location) pending.storageCtrl.set_value(name);
 		});
@@ -1761,6 +1692,7 @@ class ReceiveGoodsApp {
 			this._cancelPending();
 			this._matchThenShow(item, { skipInvoice: true });
 		});
+		this._reflectReadiness();
 	}
 
 	// The location offered for the next item: the one just used (open locations), or the
@@ -1780,11 +1712,7 @@ class ReceiveGoodsApp {
 
 	// The "No serial number" box under a gun's serials: every gun no serial is typed for has none.
 	_noSerialCheck($parent, ticked) {
-		const ctrl = frappe.ui.form.make_control({
-			parent: $parent[0], render_input: true,
-			df: { label: __('No serial number'), fieldtype: 'Check', fieldname: 'no_serial' },
-		});
-		ctrl.refresh();
+		const ctrl = this._control($parent, { label: __('No serial number'), fieldtype: 'Check', fieldname: 'no_serial' });
 		ctrl.set_value(ticked ? 1 : 0);
 		ctrl.$input.on('change', () => {
 			if (!ctrl.$input.prop('checked')) return;
@@ -1796,19 +1724,15 @@ class ReceiveGoodsApp {
 	_cancelPending() {
 		this.pending = null;
 		this.$body.find('#pending-area').empty();
+		this._reflectReadiness();
 		this.fields.scan.set_focus?.();
 	}
 
 	async _addPending() {
 		const p = this.pending;
-		if (!p) return;
-		if (!(p.qty > 0)) { frappe.msgprint(__('Qty must be > 0.')); return; }
-		// Cost was the one box on this card marked required (reqd=1) and then
-		// never checked here — a red star, and nothing behind it. That is how
-		// eleven real purchases went in at $0 over three months and became
-		// indistinguishable from the guns that really were free. The tiers are
-		// the server's (_resolve_line_cost); the server remains the authority,
-		// this only moves the refusal to while the card is still open.
+		if (!p || this._lineInUse()) return;
+		if (!(p.qty > 0)) { frappe.msgprint(__('Enter a quantity.')); return; }
+		// The server decides (_resolve_line_cost); asked here while the card is still open.
 		const zc = p.zeroCost ? p.zeroCost.read() : {};
 		const costGap = this._lineCostGap({ rate: p.rate, ...zc });
 		if (costGap) { frappe.msgprint(this._costGapMessage(costGap)); return; }
@@ -1816,15 +1740,8 @@ class ReceiveGoodsApp {
 		// know the tag price until later; managers set it per-serial on the
 		// Item form's Serial Numbers tab.
 		const noSerialQty = rgNoSerialQty(rgCanLackSerial(p) && p.noSerialCtrl && p.noSerialCtrl.get_value(), p.qty, p.serials);
-		const gap = rgSerialGap(p, p.qty, p.serials, noSerialQty);
-		if (gap === 'need_count') {
-			frappe.msgprint(__('Need {0} serial(s), got {1}.', [Math.round(p.qty), p.serials.length]));
-			return;
-		}
-		if (gap) {
-			frappe.msgprint(__('Used firearm needs exactly 1 serial.'));
-			return;
-		}
+		const gap = this._serialGapMessage(rgSerialGap(p, p.qty, p.serials, noSerialQty), p.qty, p.serials);
+		if (gap) { frappe.msgprint(gap); return; }
 		if (p.is_firearm) {
 			const missing = [];
 			if (!p.manufacturer) missing.push(__('Manufacturer'));
@@ -1832,7 +1749,7 @@ class ReceiveGoodsApp {
 			if (!p.firearm_type) missing.push(__('Type'));
 			if (!p.caliber) missing.push(__('Caliber'));
 			if (missing.length) {
-				frappe.msgprint(__('Firearm details required: {0}', [missing.join(', ')]));
+				frappe.msgprint(__('Fill in {0}.', [missing.join(', ')]));
 				return;
 			}
 		}
@@ -1840,7 +1757,7 @@ class ReceiveGoodsApp {
 		if (!confirmed || this.pending !== p) return;
 		// A row staged from the Incoming panel for this order line is what the
 		// scan confirms — tick it with what the receiver saw, don't add a twin.
-		const staged = this.lines.find((l) => l.staged && !l.ticked && l.do_line === p.do_line);
+		const staged = this._stagedLine(p.do_line);
 		if (staged) {
 			Object.assign(staged, {
 				qty: p.qty, rate: p.rate, serials: p.serials.slice(), confirmed_serials: confirmed, ticked: true,
@@ -1912,6 +1829,10 @@ class ReceiveGoodsApp {
 	}
 
 	_renderLines() {
+		if (this._lineTouched && this._lineOpen()) {
+			frappe.show_alert({ message: __('The open line was closed. Its changes were not saved.'), indicator: 'orange' }, 8);
+		}
+		this._editing = {};
 		const $tbody = this.$body.find('#lines-tbody');
 		const $area = this.$body.find('#lines-area');
 		if (!this.lines.length) { $area.hide(); return; }
@@ -1920,82 +1841,73 @@ class ReceiveGoodsApp {
 		this.lines.forEach((l, i) => {
 			const subtotal = (l.qty * l.rate).toFixed(2);
 			const showEditConsignment = l.is_firearm && this._isConsignmentIntake();
-			const serialsHtml = rgSerialsText(l)
-				? `<div class="serials">${__('Serials')}: ${frappe.utils.escape_html(rgSerialsText(l))}</div>`
-				: '';
-			const placeHtml = l.storage_location
-				? `<div class="serials">${__('Location')}: ${frappe.utils.escape_html(l.storage_location)}</div>` : '';
-			const bucketHtml = l.do_meta
-				? `<div class="bucket-tag">→ ${rgCandKind(l.do_meta) === 'invoice'
-					? __('invoice')
-					: `${__('hold for')} ${frappe.utils.escape_html(l.do_meta.customer_name || __('Restock'))}`} · ${frappe.utils.escape_html(rgCandLabel(l.do_meta))}${l.ticked ? ' ✓' : ''}</div>`
-				: `<div class="serials">→ ${__('store stock')}</div>`;
-			const unconfirmed = l.staged && !l.ticked;
+			const esc = frappe.utils.escape_html;
+			const facts = [
+				esc(l.item_code),
+				rgSerialsText(l) && `${__('Serial')} ${esc(rgSerialsText(l))}`,
+				l.is_antique && (l.year_made ? __('Antique, {0}', [l.year_made]) : __('Antique')),
+				l.storage_location && `${__('Location')} ${esc(l.storage_location)}`,
+				l.do_meta && esc(this._bucketText(l.do_meta)),
+			].filter(Boolean).map((t) => `<div class="helper">${t}</div>`).join('');
+			const unconfirmed = l.staged && !l.ticked && !l.edited;
 			$tbody.append(`
 				<tr class="line-summary ${unconfirmed ? 'staged' : ''}" data-idx="${i}">
 					<td>
-						${unconfirmed ? `<span class="firearm-mark" style="background:var(--orange-100,#fde68a);color:var(--orange-700,#92400e)">${__('UNCONFIRMED')}</span>` : ''}
-						${l.is_firearm ? `<span class="firearm-mark">${__('FIREARM')}</span>` : ''}
-						${l.is_antique ? `<span class="firearm-mark" style="background:var(--orange-100,#fde68a);color:var(--orange-700,#92400e)">${__('ANTIQUE')}${l.year_made ? ` ${l.year_made}` : ''}</span>` : ''}
-						<a href="/app/item/${encodeURIComponent(l.item_code)}" target="_blank" style="color:inherit">${frappe.utils.escape_html(l.item_name)}</a>
-						<div class="serials"><a href="/app/item/${encodeURIComponent(l.item_code)}" target="_blank" style="color:inherit">${frappe.utils.escape_html(l.item_code)}</a></div>
-						${serialsHtml}
-						${placeHtml}
-						${bucketHtml}
+						<a href="/app/item/${encodeURIComponent(l.item_code)}" target="_blank">${esc(l.item_name)}</a>
+						${unconfirmed ? `<div class="warn">${__('Not checked yet')}</div>` : ''}
+						${facts}
 					</td>
 					<td class="right">${l.qty}</td>
-					<td class="right">${frappe.format(l.rate, {fieldtype: 'Currency'})}</td>
-					<td class="right">${frappe.format(subtotal, {fieldtype: 'Currency'})}</td>
-					<td class="right"><button class="btn-remove" data-idx="${i}">${__('Remove')}</button></td>
+					<td class="right unit-cost">${format_currency(l.rate)}</td>
+					<td class="right">${format_currency(subtotal)}</td>
+					<td class="right"><button class="btn btn-xs btn-default btn-edit">${__('Edit')}</button>
+						<button class="btn btn-xs btn-default btn-remove" data-idx="${i}">${__('Remove')}</button></td>
 				</tr>
 			`);
 			$tbody.append(`
 				<tr class="line-edit-row" data-idx="${i}" style="display:none">
 					<td colspan="5">
-						<div class="row" style="grid-template-columns:1fr 1fr 1fr">
+						<div class="row three amounts">
 							<div data-edit-qty></div>
 							<div data-edit-rate></div>
 							<div data-edit-sell_price></div>
 						</div>
-						<div data-edit-zero-cost-wrapper style="margin-top:10px; display:none">
+						<div data-edit-zero-cost-wrapper style="display:none">
 							<div data-edit-zero_cost_confirmed></div>
-							<div class="row" data-edit-zero-cost-detail style="display:none; margin-top:8px">
+							<div class="row" data-edit-zero-cost-detail style="display:none">
 								<div data-edit-zero_cost_reason></div>
 								<div data-edit-zero_cost_note></div>
 							</div>
 						</div>
-						<div data-edit-consignment-wrapper style="margin-top:10px; display:${showEditConsignment ? 'block' : 'none'}">
+						<div data-edit-consignment-wrapper style="display:${showEditConsignment ? 'block' : 'none'}">
 							<div data-edit-consignment_commission_pct></div>
-						</div>
-						<div data-edit-firearm-wrapper style="margin-top:10px; display:${l.is_firearm ? 'block' : 'none'}">
-							<div class="row"><div data-edit-manufacturer></div><div data-edit-model_name></div></div>
-							<div class="row" style="margin-top:8px"><div data-edit-firearm_type></div><div data-edit-caliber></div></div>
-							<div class="row" style="margin-top:8px"><div data-edit-importer></div><div></div></div>
-							<div class="row" style="margin-top:8px"><div data-edit-is_antique></div><div data-edit-year_made></div></div>
 						</div>
 						<div data-edit-serials-wrapper style="margin-top:10px; display:${rgNeedsSerials(l) ? 'block' : 'none'}">
 							<div data-edit-serials></div>
-							<div class="helper">${__(l.has_serial_no ? 'One serial per line — count must match Qty.' : 'Single serial (used firearm — qty fixed at 1).')}</div>
 							<div data-edit-no_serial></div>
 						</div>
-						<div data-edit-service-wrapper style="margin-top:10px">
-							<div data-edit-service></div>
+						<div data-edit-firearm-wrapper style="display:${l.is_firearm ? 'block' : 'none'}">
+							<div class="row three"><div data-edit-manufacturer></div><div data-edit-model_name></div><div data-edit-firearm_type></div>
+								<div data-edit-caliber></div><div data-edit-importer></div></div>
+							<div class="row"><div data-edit-is_antique></div><div data-edit-year_made></div></div>
 						</div>
+						<div data-edit-service></div>
 						<div class="actions">
-							<button class="btn btn-secondary btn-sm" data-cancel-edit="${i}">${__('Cancel')}</button>
-							<button class="btn btn-primary btn-sm" data-save-edit="${i}">${__('Save')}</button>
+							<button class="btn btn-default" data-cancel-edit="${i}">${__('Cancel')}</button>
+							<button class="btn btn-primary" data-save-edit="${i}">${__('Save')}</button>
 						</div>
 					</td>
 				</tr>
 			`);
 		});
 		$tbody.find('.btn-remove').on('click', (e) => {
+			if (this._lineInUse()) return;
 			const idx = parseInt(e.currentTarget.dataset.idx, 10);
 			this.lines.splice(idx, 1);
 			this._renderLines();
 			this._reflectReadiness();
 		});
-		// Click row → expand into editor (ignoring clicks on links or remove)
+		// The row or its Edit button opens the editor; a link or Remove does not.
 		$tbody.find('.line-summary').on('click', (e) => {
 			if ($(e.target).closest('a, .btn-remove').length) return;
 			const idx = parseInt($(e.currentTarget).data('idx'), 10);
@@ -2016,7 +1928,7 @@ class ReceiveGoodsApp {
 
 	_expandLineEdit(idx) {
 		const line = this.lines[idx];
-		if (!line) return;
+		if (!line || this._lineInUse()) return;
 		const showConsignment = line.is_firearm && this._isConsignmentIntake();
 		const $tbody = this.$body.find('#lines-tbody');
 		// Collapse any other open editor first.
@@ -2028,35 +1940,10 @@ class ReceiveGoodsApp {
 		$sumRow.addClass('editing');
 		$editRow.show();
 
-		// Build/refresh controls inside the edit row.
-		const fp = (parent, opts) => {
-			const ctrl = frappe.ui.form.make_control({
-				parent: $editRow.find(parent)[0],
-				df: opts,
-				render_input: true,
-			});
-			ctrl.refresh();
-			return ctrl;
-		};
-		// Empty out any existing controls (re-expand should rebuild).
-		$editRow.find('[data-edit-qty]').empty();
-		$editRow.find('[data-edit-rate]').empty();
-		$editRow.find('[data-edit-sell_price]').empty();
-		$editRow.find('[data-edit-consignment_commission_pct]').empty();
-		$editRow.find('[data-edit-zero_cost_confirmed]').empty();
-		$editRow.find('[data-edit-zero_cost_reason]').empty();
-		$editRow.find('[data-edit-zero_cost_note]').empty();
-		$editRow.find('[data-edit-serials]').empty();
-		$editRow.find('[data-edit-service]').empty();
-		$editRow.find('[data-edit-manufacturer]').empty();
-		$editRow.find('[data-edit-model_name]').empty();
-		$editRow.find('[data-edit-firearm_type]').empty();
-		$editRow.find('[data-edit-caliber]').empty();
-		$editRow.find('[data-edit-importer]').empty();
-		$editRow.find('[data-edit-is_antique]').empty();
-		$editRow.find('[data-edit-year_made]').empty();
+		const fp = (parent, opts) => this._control($editRow.find(parent), opts);
 
-		this._editing = this._editing || {};
+		this._lineTouched = false;
+		this._editing = {};
 		this._editing[idx] = {
 			qty: fp('[data-edit-qty]', {
 				label: __('Qty'), fieldtype: 'Float', fieldname: 'qty', reqd: 1,
@@ -2092,7 +1979,7 @@ class ReceiveGoodsApp {
 			}, () => (this._editing && this._editing[idx]
 				? parseFloat(this._editing[idx].rate.get_value()) || 0 : 0)),
 			serials: rgNeedsSerials(line) ? fp('[data-edit-serials]', {
-				label: __('Serial Number(s)'), fieldtype: 'Small Text', fieldname: 'serials', reqd: 1,
+				label: this._serialsLabel(line), fieldtype: 'Small Text', fieldname: 'serials', reqd: 1,
 			}) : null,
 			service: fp('[data-edit-service]', {
 				label: __('Service needed (gunsmith / repair)'), fieldtype: 'Check', fieldname: 'service_need',
@@ -2141,14 +2028,14 @@ class ReceiveGoodsApp {
 		if (rgNeedsSerials(line)) {
 			this._editing[idx].serials.set_value(line.serials.join('\n'));
 			if (rgCanLackSerial(line)) {
-				this._editing[idx].noSerial = this._noSerialCheck($editRow.find('[data-edit-no_serial]').empty(), line.no_serial_qty);
+				this._editing[idx].noSerial = this._noSerialCheck($editRow.find('[data-edit-no_serial]'), line.no_serial_qty);
 			}
 			// Size the serials textarea to match the current Qty (and re-size
 			// when the user edits Qty mid-edit).
-			this._sizeSerialsTextarea(this._editing[idx].serials, line.qty);
+			this._sizeTextarea(this._editing[idx].serials, line.qty);
 			this._editing[idx].qty.$input && this._editing[idx].qty.$input.on('input change', () => {
 				const q = parseFloat(this._editing[idx].qty.get_value()) || 0;
-				this._sizeSerialsTextarea(this._editing[idx].serials, q);
+				this._sizeTextarea(this._editing[idx].serials, q);
 			});
 		}
 		if (line.is_firearm) {
@@ -2172,6 +2059,7 @@ class ReceiveGoodsApp {
 				this._editing[idx].is_antique.$input && this._editing[idx].is_antique.$input.prop('disabled', true);
 			}
 		}
+		this._reflectReadiness();
 	}
 
 	async _saveLineEdit(idx) {
@@ -2183,7 +2071,7 @@ class ReceiveGoodsApp {
 		const sell_price = ctrls.sell_price ? (parseFloat(ctrls.sell_price.get_value()) || 0) : 0;
 		const consignment_commission_pct = ctrls.consignment_commission_pct
 			? (parseFloat(ctrls.consignment_commission_pct.get_value()) || 0) : 0;
-		if (qty <= 0) { frappe.msgprint(__('Qty must be > 0.')); return; }
+		if (qty <= 0) { frappe.msgprint(__('Enter a quantity.')); return; }
 		// The same tiers the pending card applies — through the same kernel, so
 		// a cost edited down to $0 after the line was added is asked the same
 		// question the card asked, rather than being refused at Submit.
@@ -2197,19 +2085,9 @@ class ReceiveGoodsApp {
 			: undefined;
 
 		const no_serial_qty = rgNoSerialQty(ctrls.noSerial && ctrls.noSerial.get_value(), qty, serials);
-		const gap = serials === undefined ? '' : rgSerialGap(line, qty, serials, no_serial_qty);
-		if (gap === 'need_count') {
-			frappe.msgprint(__('Need {0} serial(s), got {1}.', [Math.round(qty), serials.length]));
-			return;
-		}
-		if (gap === 'used_qty') {
-			frappe.msgprint(__('Used firearm qty is fixed at 1.'));
-			return;
-		}
-		if (gap) {
-			frappe.msgprint(__('Used firearm needs exactly 1 serial.'));
-			return;
-		}
+		const gap = serials === undefined ? ''
+			: this._serialGapMessage(rgSerialGap(line, qty, serials, no_serial_qty), qty, serials);
+		if (gap) { frappe.msgprint(gap); return; }
 		let fa = null;
 		if (line.is_firearm) {
 			fa = {
@@ -2227,7 +2105,7 @@ class ReceiveGoodsApp {
 			if (!fa.firearm_type) missing.push(__('Type'));
 			if (!fa.caliber) missing.push(__('Caliber'));
 			if (missing.length) {
-				frappe.msgprint(__('Firearm details required: {0}', [missing.join(', ')]));
+				frappe.msgprint(__('Fill in {0}.', [missing.join(', ')]));
 				return;
 			}
 		}
@@ -2242,7 +2120,7 @@ class ReceiveGoodsApp {
 			qty, rate, zero: zc, sell_price, consignment_commission_pct, serials, no_serial_qty, confirmed_serials, fa,
 			service_need: ctrls.service.get_value() ? 1 : 0,
 		});
-		delete this._editing[idx];
+		this._editing = {};
 		this._renderLines();
 		this._reflectReadiness();
 	}
@@ -2252,12 +2130,13 @@ class ReceiveGoodsApp {
 		$tbody.find(`.line-edit-row[data-idx="${idx}"]`).hide();
 		$tbody.find(`.line-summary[data-idx="${idx}"]`).removeClass('editing');
 		if (this._editing) delete this._editing[idx];
+		this._reflectReadiness();
 	}
 
 	_updateTotals() {
 		const total = this.lines.reduce((s, l) => s + (l.qty * l.rate), 0);
-		this.$body.find('#line-count').text(this.lines.length);
-		this.$body.find('#total').html(frappe.format(total, {fieldtype: 'Currency'}));
+		this.$body.find('#line-count').text(__('Total of {0}', [ffl.count(this.lines.length, 'line', 'lines')]));
+		this.$body.find('#total').text(format_currency(total));
 	}
 
 	_reflectReadiness() {
@@ -2285,7 +2164,9 @@ class ReceiveGoodsApp {
 		if (!supplierOk) missing.push(__('Supplier'));
 		if (!sellerOk) missing.push(__('Seller + ID'));
 		if (!sourceOk) missing.push(__('Source'));
-		if (!linesOk) missing.push(__('At least one line'));
+		if (!linesOk && !this.pending) missing.push(__('Item'));
+		if (this.pending) missing.push(__('Add or cancel the open item'));
+		if (this._lineOpen()) missing.push(__('Save or cancel the open line'));
 		// The per-line readiness gate the "no blanket cost > 0 rule" decision left
 		// behind, now asking the same kernel _addPending asks. A line is
 		// added valid, but a HEADER change can invalidate it afterwards —
@@ -2296,8 +2177,7 @@ class ReceiveGoodsApp {
 		if (awaitingCost.length) {
 			const codes = awaitingCost.map((l) => l.item_code).join(', ');
 			missing.push(awaitingCost.some((l) => l.needs_cost)
-				? __('Cost for {0} — the FFL Transfer box was un-ticked, so these are '
-					+ 'purchases now. Open the line to enter it.', [codes])
+				? __('Cost for {0}, no longer a transfer', [codes])
 				: __('Cost for {0}', [codes]));
 		}
 		// A staged gun (Incoming panel) whose echoed serial was blank needs the
@@ -2308,11 +2188,11 @@ class ReceiveGoodsApp {
 			missing.push(__('Serial for {0}', [noSerial.map((l) => l.item_code).join(', ')]));
 		}
 		if (missing.length) {
-			$rd.text(__('Required: ') + missing.join(', ')).css('color', 'var(--text-muted)');
+			$rd.text(__('Required: ') + missing.join(', '));
 			$btn.prop('disabled', true);
 		} else {
-			$rd.text(__('Ready to receive.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', false);
+			$rd.text('');
+			$btn.prop('disabled', !!this._submitting);
 		}
 		this._updateTotals();
 	}
@@ -2322,21 +2202,24 @@ class ReceiveGoodsApp {
 	// Order buckets first (receive_lines: booked against the order's own house,
 	// serials the receiver typed, then held for the customer), then the stock
 	// bucket (create_receive, the classic path). A bucket that fails stays in the
-	// session so it can be fixed and submitted again.
+	// session so it can be fixed and submitted again. One Submit at a time
+	// (_submitting, until finish()): only the lines sent leave the page.
 	//
 	// Bought from a private seller: the server says first whether and how much the
 	// seller is paid (seller_payment_preview: the rule and the amount the receipt
 	// will book), then one dialog asks how (Cash already picked). The answer lasts
 	// for this one Submit (finish() clears it): a retry asks again.
 	_submitBuckets() {
+		if (this._submitting) return;
 		if (this.fields.acquisition_source.get_value() === 'Individual' && !this._sellerPayment) {
 			this._askSellerPayment();
 			return;
 		}
 		const groups = rgGroupByBucket(this.lines);
 		const order = Object.keys(groups).filter((k) => k !== 'stock');
+		this._submitting = true;
 		const $btn = this.$body.find('#btn-submit');
-		$btn.prop('disabled', true).text(__('Submitting...'));
+		$btn.prop('disabled', true).text(__('Receiving…'));
 		const failed = [];
 		const results = [];
 		const next = (i) => {
@@ -2349,19 +2232,19 @@ class ReceiveGoodsApp {
 			const bucket = lines[0].bucket;
 			const isInvoice = bucket.kind === 'invoice';
 			const items = lines.map(rgBucketItem);
+			const posting_date = this._postingDate();
 			frappe.call({
 				method: isInvoice
 					? 'ffl_integrations.distributor.receive_bridge.receive_invoice_lines'
 					: 'ffl_integrations.distributor.receive_bridge.receive_lines',
-				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items) }
-					: { do_name: bucket.name, items: JSON.stringify(items) },
-				callback: (r) => {
-					results.push({ bucket: key, name: (r.message || {}).name, lines });
-					this.lines = this.lines.filter((l) => rgBucketOf(l) !== key);
-					next(i + 1);
-				},
-				error: () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); },
-			});
+				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items), posting_date }
+					: { do_name: bucket.name, items: JSON.stringify(items), posting_date },
+				freeze: true, freeze_message: __('Receiving…'),
+			}).then((r) => {
+				results.push({ bucket: key, name: (r.message || {}).name, lines });
+				this._dropLines(lines);
+				next(i + 1);
+			}, () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); });
 		};
 		next(0);
 	}
@@ -2394,11 +2277,10 @@ class ReceiveGoodsApp {
 			title: __('Pay the seller'),
 			fields: [
 				{ fieldtype: 'HTML', options: `<p>${__('Pay {0} <b>{1}</b> for these goods.', [
-					esc(seller || __('the seller')), frappe.format(preview.amount, { fieldtype: 'Currency' })])}</p>` },
+					esc(seller || __('the seller')), format_currency(preview.amount)])}</p>` },
 				{ fieldtype: 'Select', fieldname: 'method', label: __('Paid by'), reqd: 1,
-					options: preview.methods.join('\n'), default: 'Cash',
-					description: __('Cash comes out of the drawer; Zelle, Check and ACH out of the bank.') },
-				{ fieldtype: 'Data', fieldname: 'reference', label: __('Check number, Zelle confirmation or ACH reference'),
+					options: preview.methods.join('\n'), default: 'Cash' },
+				{ fieldtype: 'Data', fieldname: 'reference', label: __('Check or confirmation number'),
 					depends_on: "eval:doc.method !== 'Cash'", mandatory_depends_on: "eval:doc.method !== 'Cash'" },
 			],
 			primary_action_label: __('Pay & Receive'),
@@ -2406,7 +2288,7 @@ class ReceiveGoodsApp {
 				// The shared check (pos_tender_guard.js), against the server's methods.
 				const gap = ffl.payoutProblem(v.method, v.reference, preview.methods);
 				if (gap) {
-					frappe.msgprint(gap === 'reference' ? __('Enter the {0} reference.', [v.method])
+					frappe.msgprint(gap === 'reference' ? __('Enter the check or confirmation number.')
 						: __('Pick how the seller was paid.'));
 					return;
 				}
@@ -2420,41 +2302,43 @@ class ReceiveGoodsApp {
 
 	_submitStockBucket(stockLines, failed, results) {
 		const finish = () => {
+			this._submitting = false;
 			this._sellerPayment = null;
 			this._renderLines();
 			this._reflectReadiness();
 			this._loadIncoming();
 			this.$body.find('#btn-submit').text(__('Submit & Receive'));
 			const esc = frappe.utils.escape_html;
-			const ok = results.map((x) => x.bucket === 'stock'
-				? __('Stock: <a href="/app/purchase-receipt/{0}">{0}</a>', [x.name]) + (x.paid
-					? ' · ' + __('seller paid {0} ({1})', [frappe.format(x.paid.amount, { fieldtype: 'Currency' }), esc(x.paid.method)])
-					: '')
-				: x.lines[0].bucket.kind === 'invoice'
-					? __('Invoice {0} → <a href="/app/purchase-receipt/{1}">{1}</a>',
-						[esc(rgCandLabel(x.lines[0].do_meta)), x.name])
-					: __('{0} → <a href="/app/purchase-receipt/{1}">{1}</a> (held for {2})',
-						[esc(x.lines[0].bucket.name), x.name, esc((x.lines[0].do_meta || {}).customer_name || __('restock'))]));
+			const ok = results.map((x) => {
+				const cand = x.lines && x.lines[0].do_meta;
+				return `<a href="/desk/purchase-receipt/${x.name}">${x.name}</a>: ${cand ? esc(this._bucketText(cand)) : __('Store stock')}`
+					+ (x.paid ? `, ${__('seller paid {0} ({1})', [format_currency(x.paid.amount), esc(x.paid.method)])}` : '');
+			});
 			if (ok.length) frappe.show_alert({ message: ok.join('<br>'), indicator: 'green' }, 10);
 			if (failed.length) {
 				frappe.msgprint({
-					title: __('Some receives did not go through'), indicator: 'orange',
-					message: __('Still in the session — fix and submit again: {0}', [esc(failed.join(', '))]),
+					title: __('Not everything was received'), indicator: 'orange',
+					message: __('Still on this page: {0}. Fix the problem and submit again.', [esc(failed.join(', '))]),
 				});
 			}
-			if (!this.lines.length) this._resetForNext();
+			// An item card opened, or a line added, while this ran is the start of the next receipt.
+			if (!this.lines.length && !this.pending) this._resetForNext();
 		};
 		if (!stockLines.length) { finish(); return; }
 		this._submitStock(stockLines, (name, message) => {
 			if (name) {
 				results.push({ bucket: 'stock', name, paid: (message || {}).seller_payment });
-				this.lines = this.lines.filter((l) => rgBucketOf(l) !== 'stock');
+				this._dropLines(stockLines);
 				ffl.showNoSerialNames((message || {}).no_serial);
 			} else {
-				failed.push('stock');
+				failed.push(__('store stock'));
 			}
 			finish();
 		});
+	}
+
+	_dropLines(sent) {
+		this.lines = this.lines.filter((l) => !sent.includes(l));
 	}
 
 	// The create_receive payload of these lines (also what seller_payment_preview reads).
@@ -2478,7 +2362,7 @@ class ReceiveGoodsApp {
 			id_type: this.fields.seller_id_type.get_value(),
 			id_number: this.fields.seller_id_number.get_value(),
 			id_document: this.fields.seller_id_document.get_value(),
-			posting_date: this.fields.posting_date.get_value(),
+			posting_date: this._postingDate(),
 			notes: this.fields.notes.get_value(),
 			// How the private seller was paid (the Pay the seller dialog); absent otherwise.
 			...(this._sellerPayment && this._sellerPayment.method ? {
@@ -2521,9 +2405,8 @@ class ReceiveGoodsApp {
 		frappe.call({
 			method: 'ffl_core.api.receive_goods.create_receive',
 			args: { payload: JSON.stringify(this._stockPayload(lines)) },
-			callback: (r) => onDone(r.message?.ok ? r.message.name : null, r.message),
-			error: () => onDone(null),
-		});
+			freeze: true, freeze_message: __('Receiving…'),
+		}).then((r) => onDone(r.message?.ok ? r.message.name : null, r.message), () => onDone(null));
 	}
 
 	_resetForNext() {
@@ -2532,10 +2415,13 @@ class ReceiveGoodsApp {
 		this.session = { choices: {} };
 		this.fields.scan.set_value('');
 		this.fields.notes.set_value('');
+		this._filledDate = frappe.datetime.now_date();
+		this.fields.posting_date.set_value(this._filledDate);
 		// The seller's identity and the transfer box belong to THIS receive: kept,
 		// the next private purchase would be booked (and pushed to the bound book)
 		// under the previous seller's name, ID and address. Supplier, source and
 		// acquisition type stay, so batch distributor receiving still works.
+		this._seller = '';
 		['seller_customer', 'seller_first_name', 'seller_middle_name', 'seller_last_name',
 			'seller_suffix', 'seller_id_type', 'seller_id_number', 'seller_id_document',
 			'seller_address_line1', 'seller_city', 'seller_state', 'seller_zip',
@@ -2555,6 +2441,7 @@ class ReceiveGoodsApp {
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		ReceiveGoodsApp,
 		rgCanLackSerial,
 		rgNoSerialQty,
 		rgSerialsText,
@@ -2563,6 +2450,9 @@ if (typeof module !== 'undefined' && module.exports) {
 		RG_CONSIGNMENT_ACQUISITION_TYPES,
 		rgIsConsignmentAcquisitionType,
 		rgLineCostGap,
+		rgOpeningCost,
+		rgCatalogCost,
+		rgFreshDate,
 		rgBucketKey,
 		rgBucketOf,
 		rgGroupByBucket,

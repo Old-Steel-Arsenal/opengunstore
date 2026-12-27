@@ -8,11 +8,18 @@ const assert = require('node:assert');
 const {
 	rgBucketOf, rgGroupByBucket, rgCandKind, rgCandBucket, rgCandLabel,
 	rgSessionQtyFor, rgInvoiceCandidate, rgHasRoom, rgBucketItem, rgSlotRows,
-	rgApplyLineEdit, rgNeedsSerials, rgSerialGap, rgCanLackSerial, rgNoSerialQty, rgSerialsText,
+	rgApplyLineEdit, rgNeedsSerials, rgSerialGap, rgCanLackSerial, rgNoSerialQty, rgSerialsText, rgFreshDate,
 } = require('../../ffl_core/page/receive_goods/receive_goods.js');
 
 const DO = (name) => ({ kind: 'do', name });
 const INV = (name) => ({ kind: 'invoice', name });
+
+test('a tab left open overnight moves its own date on, a picked date stays', () => {
+	assert.strictEqual(rgFreshDate('', '2026-05-01', '2026-05-01'), '2026-05-01');
+	assert.strictEqual(rgFreshDate('2026-05-01', '2026-05-01', '2026-05-04'), '2026-05-04');
+	assert.strictEqual(rgFreshDate('2026-04-30', '2026-05-01', '2026-05-01'), '2026-04-30');
+	assert.strictEqual(rgFreshDate('2026-04-30', '2026-05-01', '2026-05-04'), '2026-04-30');
+});
 
 test('a line without a bucket, or with the stock bucket, is store stock', () => {
 	assert.strictEqual(rgBucketOf({}), 'stock');

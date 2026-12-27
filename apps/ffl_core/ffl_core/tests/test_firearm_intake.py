@@ -1,6 +1,6 @@
 """Firearm Intake API tests.
 
-Covers lookup_serial + atomic create_intake. Uses unique serials per test to
+Covers lookup_serial + create_intake, booked by complete_intake. Uses unique serials per test to
 keep ahead of the auto-commit chain in Stock Entry / Stock Ledger.
 """
 from __future__ import annotations
@@ -11,6 +11,13 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.api import firearm_intake
+
+
+def book_intake(payload: dict) -> dict:
+	"""A trade-in taken in and booked, as the checkout of its sale does."""
+	out = firearm_intake.create_intake(payload)
+	firearm_intake.complete_intake(out["acquisition"])
+	return out
 
 
 class FirearmIntake(FrappeTestCase):
@@ -51,10 +58,23 @@ class FirearmIntake(FrappeTestCase):
 		result = firearm_intake.lookup_serial("")
 		self.assertFalse(result["found"])
 
+	def test_lookup_answers_for_the_gun_asked_about_not_another_of_its_model(self):
+		suffix = self._testMethodName
+		sku, guns = f"SHARED-{suffix}", [f"L{n}-{suffix}" for n in (1, 2, 3)]
+		booked = {serial: book_intake(self._payload(
+			suffix, item_code=sku, serial=serial, source_id_number=serial))["acquisition"] for serial in guns}
+		for serial, acquisition in booked.items():
+			self.assertEqual(firearm_intake.lookup_serial(serial)["acquisition"]["name"], acquisition)
+		# A gun with no entry of its own (an antique): null, never a neighbour's.
+		frappe.get_doc({"doctype": "Serial No", "serial_no": f"L4-{suffix}", "item_code": sku}).insert(
+			ignore_permissions=True)
+		out = firearm_intake.lookup_serial(f"L4-{suffix}")
+		self.assertEqual((out["found"], out["item"]["name"], out["acquisition"]), (True, sku, None))
+
 	# --------------------------------------------------------- create
 
 	def test_create_intake_round_trip(self):
-		result = firearm_intake.create_intake(self._payload(self._testMethodName))
+		result = book_intake(self._payload(self._testMethodName))
 		self.assertTrue(result["ok"])
 		self.assertTrue(result["item_code"].startswith("UF-"))
 		# Item exists, listed for retail.
@@ -115,7 +135,7 @@ class FirearmIntake(FrappeTestCase):
 		self.assertIn("FFL", str(ctx.exception))
 
 	def test_create_intake_rejects_duplicate_serial(self):
-		first = firearm_intake.create_intake(self._payload(self._testMethodName))
+		first = book_intake(self._payload(self._testMethodName))
 		self.assertTrue(first["ok"])
 		# Second time with same serial — must be rejected before any creation.
 		with self.assertRaises(frappe.ValidationError) as ctx:
@@ -129,7 +149,7 @@ class FirearmIntake(FrappeTestCase):
 		filed under THAT Item — not an auto-minted UF- code."""
 		suffix = self._testMethodName
 		sku = f"SHARED-{suffix}"
-		res = firearm_intake.create_intake(self._payload(suffix, item_code=sku))
+		res = book_intake(self._payload(suffix, item_code=sku))
 		self.assertTrue(res["ok"])
 		self.assertEqual(res["item_code"], sku)
 		item = frappe.get_doc("Item", sku)
@@ -141,9 +161,9 @@ class FirearmIntake(FrappeTestCase):
 		suffix = self._testMethodName
 		sku = f"SHARED-{suffix}"
 		s1, s2 = f"S1-{suffix}", f"S2-{suffix}"
-		firearm_intake.create_intake(self._payload(
+		book_intake(self._payload(
 			suffix, item_code=sku, serial=s1, source_id_number=f"A-{suffix}"))
-		firearm_intake.create_intake(self._payload(
+		book_intake(self._payload(
 			suffix, item_code=sku, serial=s2, source_id_number=f"B-{suffix}"))
 		serials = frappe.get_all("Serial No", filters={"item_code": sku}, pluck="name")
 		self.assertCountEqual(serials, [s1, s2])
@@ -158,7 +178,7 @@ class FirearmIntake(FrappeTestCase):
 		suffix = self._testMethodName
 		sku = f"SHARED-{suffix}"
 		serial = f"SN-{suffix}"
-		firearm_intake.create_intake(self._payload(
+		book_intake(self._payload(
 			suffix, item_code=sku, serial=serial, condition_grade="Good",
 			retail_price=777, year_made=1961))
 		sn = frappe.db.get_value(
@@ -175,7 +195,7 @@ class FirearmIntake(FrappeTestCase):
 		suffix = self._testMethodName
 		sku = f"SHARED-{suffix}"
 		serial = f"SN-{suffix}"
-		res = firearm_intake.create_intake(self._payload(
+		res = book_intake(self._payload(
 			suffix, item_code=sku, serial=serial,
 			source_id_type="Driver License", source_id_number=f"DL-{suffix}"))
 		acq = frappe.get_doc("FFL Acquisition", res["acquisition"])

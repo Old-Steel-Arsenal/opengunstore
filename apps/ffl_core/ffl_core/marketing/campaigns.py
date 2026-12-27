@@ -1,8 +1,9 @@
 """Marketing Campaign: one send of a stored template to an audience.
 
 **Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, ``Scheduled`` →
-``Draft`` (:func:`back_to_draft`), and ``Draft`` / ``Scheduled`` / ``Paused`` → ``Cancelled``, only through
-the functions here (the DocType refuses any other change).
+``Draft`` (:func:`back_to_draft`, and :func:`tick` for one that missed its time), and ``Draft`` /
+``Scheduled`` / ``Paused`` → ``Cancelled``, only through the functions here (the DocType refuses any
+other change).
 A campaign can be edited while it is a ``Draft`` and never after.
 
 **The gate.** :func:`preview` answers the audience, the first recipient's mail and a confirmation code.
@@ -58,6 +59,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 
 import frappe
 from frappe import _
@@ -93,6 +95,7 @@ CHUNK = 50    # recipients per transaction: a pause, or an unsubscribe of one of
 MAX_CONSECUTIVE_ERRORS = 5
 DEFAULT_RATE = 14   # emails a second when Marketing Settings › Emails per second is not set
 HOLD_SECONDS = 15 * 60   # how long a send job's hold on its campaign lasts unless renewed (:func:`run`)
+STALE = timedelta(days=1)   # a Scheduled campaign this long past its time is not sent any more (:func:`tick`)
 CONFIRM = "campaign-confirm"
 CONFIRM_LENGTH = 12
 SAMPLE_SIZE = 10
@@ -332,8 +335,8 @@ def _confirmed(doc, confirm) -> templating.Stored:
 	"""*doc*'s content, after checking that *confirm* is the code of the campaign as it is now."""
 	content = content_of(doc)
 	if not isinstance(confirm, str) or not hmac.compare_digest(confirmation(doc, content), confirm.strip()):
-		frappe.throw(_("This confirmation code is not the code of the campaign as it is now. Preview it again: "
-			"the campaign or its template changed since the preview."), title=_("Preview again"))
+		frappe.throw(_("The campaign or its template changed after the preview. Preview it again."),
+			title=_("Preview again"))
 	return content
 
 
@@ -438,8 +441,21 @@ def back_to_draft(name: str):
 	needs a new preview and confirmation to be scheduled or sent again."""
 	doc = get(name, for_update=True)
 	_only_from(doc, SCHEDULED)
-	_set(doc, DRAFT, sent_subject=None, sent_preheader=None, sent_body=None, confirmed_by=None)
+	_unconfirm(doc)
 	return doc
+
+
+def _unconfirm(doc, last_error: str | None = None) -> None:
+	_set(doc, DRAFT, sent_subject=None, sent_preheader=None, sent_body=None, confirmed_by=None, last_error=last_error)
+
+
+def _missed(name: str) -> str:
+	"""Take campaign *name* back to ``Draft`` when it is still ``Scheduled`` for a time more than
+	:data:`STALE` ago: what it says may be over. Returns its status."""
+	doc = get(name, for_update=True)
+	if doc.status == SCHEDULED and get_datetime(doc.scheduled_at) < now_datetime() - STALE:
+		_unconfirm(doc, _("This campaign missed its send time and was not sent. Set a new time and send it again."))
+	return doc.status
 
 
 def cancel(name: str):
@@ -467,7 +483,7 @@ def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict 
 	contact = contacts.get_or_create(email, first_name=user.first_name, last_name=user.last_name, source="staff-test")
 	templating.check(content, values, contact=contact.as_dict())
 	campaign = f"test:{now_datetime():%Y%m%d%H%M%S}:{frappe.generate_hash(length=8)}"
-	queued = mailer.send(contact, mail, None, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm,
+	queued = mailer.send(contact, mail, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm,
 		direct_links=direct_links)
 	return {"queued": queued, "email": email, "status": frappe.db.get_value(CONTACT, email, "status")}
 
@@ -482,7 +498,8 @@ def tick() -> dict:
 	Returns ``{"withdrawn", "failed", "campaigns": {key: {"queued", "skipped", "errors", "status"}}}``.
 	A campaign is left as it is, with the reason in its ``last_error``, while marketing mail cannot be
 	sent or its bounces cannot come back, or while its kind of content says it cannot be sent
-	(:func:`cannot_send`)."""
+	(:func:`cannot_send`). One still ``Scheduled`` :data:`STALE` after its time goes back to ``Draft``
+	with that in its ``last_error``, whatever held it."""
 	out = {"withdrawn": sweep_suppressed(), "failed": record_failures(), "campaigns": {}}
 	commit()
 	due = frappe.get_all(CAMPAIGN, or_filters=[["status", "=", SENDING],
@@ -491,6 +508,10 @@ def tick() -> dict:
 	due = [row for row in due if row.status == SENDING or (row.scheduled_at and get_datetime(row.scheduled_at) <= now)]
 	everywhere = cannot_send() if due else None
 	for row in due:
+		if row.status == SCHEDULED and get_datetime(row.scheduled_at) < now - STALE:
+			out["campaigns"][row.name] = {"queued": 0, "skipped": 0, "errors": 0, "status": _missed(row.name)}
+			commit()
+			continue
 		problem = everywhere or (cannot_send(frappe.get_doc(CAMPAIGN, row.name)) if row.content else None)
 		if problem:
 			if row.last_error != problem:
@@ -729,7 +750,7 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str], queued: l
 	for email in emails:
 		frappe.db.savepoint(_CONTACT_SAVEPOINT)
 		try:
-			queued_one = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
+			queued_one = mailer.send(email, doc.template, content, values, category=mailer.MARKETING,
 				campaign=doc.name, utm=utm, direct_links=direct_links(doc))
 		except frappe.QueryDeadlockError:
 			raise   # the transaction is rolled back, this chunk's earlier mails with it: push starts the chunk again

@@ -15,7 +15,8 @@ What it converges (all from ``config``; nothing about any store is hard-coded):
                by what they are, so both of ERPNext's standard charts work ("Standard"
                and "Standard with Numbers"); a site that already had the account is untouched.
   stock        Stock Settings -> "Activate Serial / Batch No for Item" (a fresh ERPNext
-               site has it off, and a serialized firearm cannot be stocked without it)
+               site has it off, and a serialized firearm cannot be stocked without it), and
+               "Auto insert Item Price if missing" off, so a sale never sets an item's price
   compliance   optional FORM_4473_MODE: "paper" (FFL Settings Paper 4473 Mode on, FastBound
                off) or "fastbound" (the reverse). Blank leaves both switches as they are,
                which on a new site means FastBound is required until it is configured.
@@ -41,7 +42,7 @@ Idempotency — read this before re-running on a live store:
   template / letter head / print format / company address.
   created ONCE, then left alone: company Address (unless every one is disabled),
   Email Account (credential rotation happens in Desk), walk-in Customer, POS
-  Profile tenders and users, accounts.
+  Profile tenders and users, accounts, the auto Item Price switch.
   a blank optional value means "omit" (no CFD line, no logo, no footer) — it never
   falls back to another store's value. Required keys missing, a wrong abbreviation or an
   unknown mode -> throw before anything is written. A later failure may leave part of the
@@ -103,7 +104,7 @@ def _normalize(config: dict | None) -> dict:
 	missing = [k for k in REQUIRED if not c.get(k)]
 	if missing:
 		frappe.throw(
-			_("store.env is missing {0} — refusing to fall back to another store's facts.").format(
+			_("store.env is missing {0}. Add it, then run the setup again.").format(
 				", ".join(missing)),
 			frappe.ValidationError,
 		)
@@ -128,7 +129,7 @@ def _preflight(c: dict) -> None:
 	"""Refuse early, before anything is written."""
 	company = c["COMPANY_NAME"]
 	if not frappe.db.exists("Company", company):
-		frappe.throw(_("Company {0} does not exist — run the setup wizard first.").format(company))
+		frappe.throw(_("Company {0} does not exist. Run the setup wizard first.").format(company))
 	abbr = frappe.db.get_value("Company", company, "abbr")
 	if abbr != c["COMPANY_ABBR"]:
 		frappe.throw(_("COMPANY_ABBR is {0} but Company {1} has abbr {2}.").format(
@@ -146,8 +147,8 @@ def _preflight(c: dict) -> None:
 		if not meta.has_field(f):
 			# Older image: the receipt reads these; silently skipping them
 			# is how a store ends up printing without a footer and nobody notices.
-			frappe.throw(_("FFL Settings has no field {0}: this image predates the multi-store "
-				"branding change — deploy a newer tag.").format(f))
+			frappe.throw(_("FFL Settings has no field {0}, so this image is too old. Deploy a newer tag.").format(
+				f))
 
 
 # --- 1. accounts -------------------------------------------------------------
@@ -229,13 +230,21 @@ def _cash_drawer_accounts(c: dict) -> None:
 	ensure_accounts(c["COMPANY_NAME"], create_bank=False)
 
 
-def _stock_settings() -> None:
+def _stock_settings(c: dict) -> None:
 	"""A fresh ERPNext site has serial numbers off for items, so a firearm Item (has_serial_no) cannot be
-	created or stocked. Switch it on (see ``serial_tracking``); on a site that has it, nothing is written."""
+	created or stocked. Switch it on (see ``serial_tracking``); on a site that has it, nothing is written.
+
+	It also stores the first sale's rate of an unpriced item as the item's price, so one gun would price its
+	whole model. Off at the first setup only (no POS Profile yet): a store that turns it on keeps it."""
 	from ffl_core.setup import serial_tracking
 
 	if serial_tracking.ensure():
 		log("stock settings enable_serial_and_batch_no_for_item -> 1")
+	auto_price = "auto_insert_price_list_rate_if_missing"
+	if not frappe.db.exists("POS Profile", c["COMPANY_ABBR"]) \
+			and cint(frappe.db.get_single_value("Stock Settings", auto_price)):
+		frappe.db.set_single_value("Stock Settings", auto_price, 0)
+		log("stock settings", auto_price, "-> 0")
 
 
 def _form_4473_mode(c: dict) -> None:
@@ -323,18 +332,7 @@ def _item_tax_templates(c: dict, a: dict) -> str:
 			ig.append("taxes", {"item_tax_template": itt})
 			ig.save(ignore_permissions=True)
 			log("item group tax attached", g, "->", itt)
-	# ffl_core's service exemption: re-point to this store's accounts (0% on each)
-	nts = frappe.db.get_value("Item Tax Template",
-		{"company": c["COMPANY_NAME"], "title": "Non-Taxable Service"}, "name")
-	if nts:
-		d = frappe.get_doc("Item Tax Template", nts)
-		want = [(acct, 0.0) for acct in [a["sales_tax"]] + ([a["cfet"]] if a["cfet"] else [])]
-		if [(t.tax_type, flt(t.tax_rate)) for t in d.taxes] != want:
-			d.taxes = []
-			for acct, _rate in want:
-				d.append("taxes", {"tax_type": acct, "tax_rate": 0})
-			d.save(ignore_permissions=True)
-			log("non-taxable service template re-synced", nts)
+	# The service exemption (Non-Taxable Service) follows this store's accounts, at 0% each.
 	from ffl_core.setup.tax import ensure as tax_ensure
 	log("ffl_core tax.ensure ->", json.dumps(tax_ensure(), default=str))
 	return itt
@@ -527,8 +525,8 @@ def _email_account(c: dict) -> None:
 			log("email account exists, left alone", name)
 		return
 	if not (c["SMTP_SERVER"] and c["SMTP_LOGIN"] and c["SMTP_PASSWORD"]):
-		log("SMTP not configured — outgoing mail stays OFF "
-			"(need SMTP_SERVER + SMTP_LOGIN in store.env and SMTP_PASSWORD in the environment)")
+		log("SMTP not configured, so outgoing mail stays off (set SMTP_SERVER and SMTP_LOGIN in "
+			"store.env and SMTP_PASSWORD in the environment)")
 		return
 	frappe.get_doc({
 		"doctype": "Email Account", "email_account_name": name, "email_id": c["SMTP_SENDER"],
@@ -652,7 +650,7 @@ def run(config: dict | None = None) -> dict:
 	_preflight(c)
 	a = _accounts(c)
 	_cash_drawer_accounts(c)
-	_stock_settings()
+	_stock_settings(c)
 	stc = _sales_tax_template(c, a)
 	_item_tax_templates(c, a)
 	_drop_generic_us_seed(c)

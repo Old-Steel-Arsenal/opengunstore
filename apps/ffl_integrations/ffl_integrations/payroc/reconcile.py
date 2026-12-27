@@ -17,6 +17,7 @@ from __future__ import annotations
 import frappe
 from frappe.utils import add_days, flt, get_datetime, now_datetime
 
+from ffl_core.utils import count
 from ffl_integrations.integration_gate import payroc_ready
 from ffl_integrations.notifications import notify_admins, safe_log_error
 from ffl_integrations.payments.api import _sibling_returns
@@ -100,13 +101,11 @@ def _captured_charges(since, until=None) -> list[frappe._dict]:
 			doctype=doctype, draft=False))
 	# A counter order refunded through Cancel Order books a Pay PE ("Refund for
 	# cancelled <SI>") — attributable only when the SI took ONE card capture.
-	# lazy: an Edit (update_order) moves the order to a new SI, so a later
-	# Cancel Order refund on the replacement is not seen here (an extra alert);
-	# Follow-up: a structured replaced-by link to read the lineage.
 	for c in out.values():
 		if c.doctype == "Sales Invoice" and frappe.db.count("Card Terminal Payment",
 				{"sales_invoice": c.name, "status": ("in", CAPTURED_ROW_STATUSES)}) <= 1:
-			c.refunded_amount = max(flt(c.refunded_amount), _cancel_order_refund(c.name))
+			# Card refund records on the row, Cancel Order books only what that left.
+			c.refunded_amount = flt(c.refunded_amount) + _cancel_order_refund(c.name)
 	# Invoice-level refunds (return invoices) only attribute unambiguously to a
 	# sale with ONE card capture; a multi-card sale keeps each row's own
 	# refunded_amount — an unattributable portal refund may then over-alert,
@@ -184,7 +183,7 @@ def _gateway_problem(payment: dict, charge) -> str | None:
 	# and the POS already recorded the whole amount back — not a mismatch.
 	if flt(charge.refunded_amount) + 0.005 >= flt(charge.amount):
 		return None
-	return f"gateway status {status or 'missing'}"
+	return f"the Payroc status is {status or 'missing'}"
 
 
 def _already_flagged(charge) -> bool:
@@ -197,14 +196,13 @@ def _already_flagged(charge) -> bool:
 		"comment_type": "Comment", "content": ("like", pattern)}))
 
 
-_DRAFT_ACTION = ("do not submit it — the card row still shows CHARGED in the POS; "
-	"have a manager sort out the charge before taking payment again. Nothing is "
-	"booked yet, so do not book a correction")
+_DRAFT_ACTION = ("Do not submit it. The card still shows as charged in the POS, so have a manager "
+	"sort out the charge before you take payment again. Nothing is booked yet, so leave the books as they are.")
 
 
 def _alert_row(f: dict) -> str:
-	tail = f" — DRAFT: {_DRAFT_ACTION}" if f["draft"] else ""
-	return (f"<li>{f['doctype']} {f['name']} — {f['ref']} ${f['amount']:.2f}: "
+	tail = f". Draft: {_DRAFT_ACTION}" if f["draft"] else ""
+	return (f"<li>{f['doctype']} {f['name']}, {f['ref']} ${f['amount']:.2f}: "
 		f"{f['problem']} (operator {f['operator']}){tail}</li>")
 
 
@@ -259,13 +257,9 @@ def reconcile_payroc_charges(days: int = 7) -> list[dict]:
 		return found
 	rows = "".join(_alert_row(f) for f in found)
 	sent = notify_admins(
-		f"Payroc: {len(found)} card charge(s) no longer captured at the gateway",
-		"<p>These card charges were taken in the POS — on submitted invoices "
-		"(booked as paid) or on drafts not yet submitted — but Payroc no longer "
-		"holds them as captured (voided or reversed outside the POS):</p>"
-		f"<ul>{rows}</ul><p>Each invoice has a comment. Submitted invoices: "
-		"confirm with the operator what happened, then correct the books. "
-		f"Drafts: {_DRAFT_ACTION}.</p>",
+		f"Payroc: {count(len(found), 'card charge', 'card charges')} voided or reversed outside the POS",
+		"<p>The POS shows these cards as charged, but Payroc no longer holds the money.</p>"
+		f"<ul>{rows}</ul><p>For a submitted invoice, ask the operator what happened, then correct the books.</p>",
 		dedup_key=f"payroc-reconcile-{frappe.generate_hash(length=8)}", window_minutes=1)
 	if not sent:
 		# No comment → the next run finds these again and retries the alert.
@@ -274,12 +268,11 @@ def reconcile_payroc_charges(days: int = 7) -> list[dict]:
 	for f in found:
 		if f["draft"]:
 			note = (f"{MARKER} {f['ref']} {DRAFT_TAG}: card charge of {f['amount']:.2f} "
-				f"taken on this DRAFT, but {f['problem']} (gateway operator "
-				f"{f['operator']}). {_DRAFT_ACTION[0].upper()}{_DRAFT_ACTION[1:]}.")
+				f"taken on this draft, but {f['problem']} (operator {f['operator']}). {_DRAFT_ACTION}")
 		else:
-			note = (f"{MARKER} {f['ref']}: POS booked {f['amount']:.2f} as captured, "
-				f"but {f['problem']} (gateway operator {f['operator']}). The money may "
-				"not have arrived — check with the operator and have the books corrected.")
+			note = (f"{MARKER} {f['ref']}: the POS booked {f['amount']:.2f} as charged, "
+				f"but {f['problem']} (operator {f['operator']}). The money may not have arrived. "
+				"Ask the operator what happened, then have the books corrected.")
 		frappe.get_doc(f["doctype"], f["name"]).add_comment("Comment", note)
 	frappe.db.commit()
 	return found

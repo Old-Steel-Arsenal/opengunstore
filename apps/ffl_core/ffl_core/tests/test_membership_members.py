@@ -97,6 +97,22 @@ class MemberBenefits(_Base):
 		with self.assertRaises(frappe.ValidationError):
 			ms.remove_member(self.membership, kid)
 
+	def test_a_banned_customer_has_no_benefits_and_the_others_keep_theirs(self):
+		kid = gw._customer().name
+		ms.add_member(self.membership, kid)
+		for banned, other in ((self.holder, kid), (kid, self.holder)):
+			with self.subTest(banned="holder" if banned == self.holder else "member"):
+				frappe.db.set_value("Customer", banned, "customer_status", "Banned")
+				self.assertFalse(ms.is_member(banned))
+				self.assertIsNone(mb.membership_badge(banned))
+				self.assertEqual(mb.member_price(banned, self.lane)["rate"], 40)
+				self.assertEqual(mb.member_price(other, self.lane)["rate"], 20)
+				# A manager may still let them buy for half an hour: at the regular price.
+				frappe.db.set_value("Customer", banned, "ban_override_until", add_days(nowdate(), 1))
+				self.assertEqual(flt(tmb._ticket(banned, (self.lane, 1)).items[0].rate), 40)
+				frappe.db.set_value("Customer", banned, "customer_status", "Active")
+				self.assertEqual(mb.member_price(banned, self.lane)["rate"], 20)
+
 	def test_members_stop_when_the_membership_stops(self):
 		kid = gw._customer().name
 		ms.add_member(self.membership, kid)
@@ -221,6 +237,56 @@ class Panel(_Base):
 		self.assertEqual([(r["name"], r["members"]) for r in page["rows"]], [(self.membership, 1)])
 		plan = next(p for p in ms.page_overview()["plans"] if p.name == self.plan.name)
 		self.assertEqual(plan.max_members, 3)
+
+
+class MergedCustomers(_Base):
+	"""Two customer records on live memberships of one plan are not merged: the membership could not be saved again."""
+
+	def _refused(self, source: str, target: str, *named: str):
+		from frappe.model.rename_doc import rename_doc
+
+		from ffl_core.customer_profile import merge_customer
+
+		for merge in (merge_customer, lambda a, b: rename_doc("Customer", a, b, merge=True, show_alert=False)):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				merge(source, target)
+			for text in (self.plan.name, *named):
+				self.assertIn(text, str(ctx.exception))
+			self.assertTrue(frappe.db.exists("Customer", source))
+
+	def test_both_hold_the_plan(self):
+		twin = gw._customer().name
+		other = tmb._member(twin, self.plan)
+		self._refused(twin, self.holder, self.membership, other)
+
+	def test_the_holder_and_their_own_member(self):
+		twin = gw._customer().name
+		ms.add_member(self.membership, twin)
+		self._refused(twin, self.holder, self.membership)
+		self._refused(self.holder, twin, self.membership)
+
+	def test_two_members_of_one_membership(self):
+		a, b = gw._customer().name, gw._customer().name
+		ms.add_member(self.membership, a)
+		ms.add_member(self.membership, b)
+		self._refused(a, b, self.membership)
+
+	def test_one_holds_the_plan_the_other_shares_it(self):
+		twin = gw._customer().name
+		family = tmb._member(gw._customer().name, self.plan)
+		ms.add_member(family, twin)
+		self._refused(twin, self.holder, self.membership, family)
+
+	def test_other_plans_and_ended_memberships_merge(self):
+		from ffl_core.customer_profile import merge_customer
+
+		twin = gw._customer().name
+		other = tmb._member(twin, _plan(1))
+		tmb._member(twin, self.plan, status=ms.CANCELLED)
+		merge_customer(twin, self.holder)
+		self.assertEqual(ms.memberships_of(self.holder, ms.LIVE), sorted([self.membership, other]))
+		for name in (self.membership, other):
+			ms._save(frappe.get_doc(ms.DOCTYPE, name))
 
 
 class TwoScreensAtOnce(FrappeTestCase):

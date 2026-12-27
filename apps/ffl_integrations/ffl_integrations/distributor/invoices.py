@@ -300,9 +300,9 @@ def _warn_if_already_received(inv, order: str) -> None:
 
 		notify_admins(
 			f"Invoice {inv.invoice_number} was received, then matched to {order}",
-			f"Distributor invoice {inv.invoice_number} ({inv.distributor}) was received on Receive "
-			f"Goods as an outside-POS parcel and has now been matched to {order}. Do not receive "
-			f"{order} again for these goods: mark its lines received by hand.",
+			f"Distributor invoice {inv.invoice_number} ({inv.distributor}) was received on Receive Goods as "
+			f"a parcel from outside the POS, and now matches {order}. Do not receive {order} again for "
+			"these goods. Mark its lines received by hand.",
 			dedup_key=f"dist_invoice_rematch_{inv.name}")
 
 

@@ -5,12 +5,14 @@ is_ffl_dealer customers), which historically left dealer sales with NO
 bound-book exit: the disposition was a separate manual Desk step nobody
 enforced — the classic "sold but never de-booked" ATF audit finding.
 
-Wired on Delivery Note and Sales Invoice (ffl_core/hooks.py):
+Wired on Delivery Note and Sales Invoice (ffl_core/hooks.py), the validate gate
+also on POS Invoice (its bound-book exit is booked by the merged Sales Invoice):
 
   validate  → require_shippable_ffl_dealer: firearms may only ship to a
 			  dealer whose FFL is Verified AND unexpired. Stricter than the
 			  purchase-side gate (Verified|Pending) — here WE hand the gun
-			  to them. Fires at submit, like the other firearm gates.
+			  to them. A Delivery Note ships firearms to a dealer only. Fires
+			  at submit, like the other firearm gates.
   on_submit → create_dealer_dispositions: one submitted "Dealer Transfer"
 			  FFL Disposition per serial — but only when THIS document moved
 			  the stock (DN, or SI with update_stock=1; a billing-only SI
@@ -32,7 +34,9 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
-from ffl_core.firearm import is_firearm_item, is_regulated_firearm_item
+from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
+from ffl_core.compliance.firearm import covered_serials_for_invoice
+from ffl_core.firearm import is_firearm_item, is_own_license, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line
 
 
@@ -44,8 +48,8 @@ def auto_enable_update_stock_for_dealer_shipment(doc, method: str | None = None)
 	unchecking afterwards is respected (the SO→DN→SI path stays available)."""
 	if int(getattr(doc, "is_return", 0) or 0) or int(getattr(doc, "is_consolidated", 0) or 0):
 		return
-	if int(getattr(doc, "update_stock", 0) or 0):
-		return
+	if int(getattr(doc, "update_stock", 0) or 0) or is_channel_mirrored_invoice(doc):
+		return   # a web or GunBroker invoice books only the money: the gun leaves on the channel's own record
 	customer = getattr(doc, "customer", None)
 	if not customer or not frappe.db.get_value("Customer", customer, "is_ffl_dealer"):
 		return
@@ -60,9 +64,8 @@ def auto_enable_update_stock_for_dealer_shipment(doc, method: str | None = None)
 		return
 	doc.update_stock = 1
 	frappe.msgprint(
-		_("Update Stock was enabled automatically — a dealer firearm invoice "
-			"ships from this document. Uncheck it only if a Delivery Note will "
-			"ship the guns instead."),
+		_("Update Stock was turned on, because a dealer's firearm invoice ships the guns. Untick it "
+			"only if a Delivery Note will ship them."),
 		alert=True, indicator="blue",
 	)
 
@@ -90,7 +93,7 @@ def customer_ffl_shippable(info, *, posting_date=None) -> tuple[bool, str | None
 	expiry = info.get("ffl_expiry_date")
 	posting = getdate(posting_date or nowdate())
 	if not expiry or getdate(expiry) < posting:
-		return False, _("FFL expired {0}.").format(expiry or _("(no expiry on file)"))
+		return False, _("FFL expired {0}.").format(expiry) if expiry else _("The FFL has no expiration date on file.")
 	return True, None
 
 
@@ -115,21 +118,21 @@ def atf_record_block(atf_ffl_record: str | None, *, posting_date=None,
 	require_address posture."""
 	atf_ffl_record = (atf_ffl_record or "").strip()
 	if not atf_ffl_record:
-		return FFL_BLOCK_NOT_LINKED, _("No ATF FFL Record linked yet — run Verify FFL.")
+		return FFL_BLOCK_NOT_LINKED, _("No ATF FFL Record linked yet. Run Verify FFL.")
 	rec = frappe.db.get_value(
 		"ATF FFL Record", atf_ffl_record, ["expiry_date", "street", "state"], as_dict=True)
 	if not rec:
 		return FFL_BLOCK_NOT_ON_FILE, _(
-			"{0} is not on file — verify it first.").format(atf_ffl_record)
+			"{0} is not on file. Verify it first.").format(atf_ffl_record)
 	posting = getdate(posting_date or nowdate())
 	if not rec.expiry_date or getdate(rec.expiry_date) < posting:
-		return FFL_BLOCK_EXPIRED, _("FFL expired {0}.").format(
-			rec.expiry_date or _("(no expiry on file)"))
+		return FFL_BLOCK_EXPIRED, _("FFL expired {0}.").format(rec.expiry_date) if rec.expiry_date \
+			else _("The FFL has no expiration date on file.")
 	if require_address:
 		from ffl_core.compliance.interstate_tax import normalize_us_state
 		if not (rec.street or "").strip() or not normalize_us_state(rec.state):
 			return FFL_BLOCK_INCOMPLETE_ADDRESS, _(
-				"FFL is missing a complete address (street + a valid state).")
+				"The FFL has no complete address (street and a valid state).")
 	return None
 
 
@@ -158,9 +161,21 @@ def atf_record_shippable(atf_ffl_record: str | None, *, posting_date=None,
 	return (False, block[1]) if block else (True, None)
 
 
+def refuse_own_license(ffl: str | None) -> None:
+	"""Where WE ship the gun, our own license is no destination. Not part of atf_record_block:
+	that also answers for a distributor, which may well ship to this store."""
+	if is_own_license(ffl):
+		frappe.throw(
+			_("{0} is our own license, so there is nothing to ship. Ring the gun on the register with "
+				"its 4473, or order it to the store for pickup.").format(ffl),
+			title=_("Our own license"))
+
+
 def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 	if int(getattr(doc, "docstatus", 0) or 0) != 1:
 		return
+	if int(getattr(doc, "is_return", 0) or 0):
+		return  # the gun comes back to us
 	if not _moves_stock(doc):
 		return  # billing-only SI: the Delivery Note will gate the shipment
 	firearm_rows = [r for r in (getattr(doc, "items", None) or [])
@@ -177,6 +192,7 @@ def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 	# gate before this document ever existed.
 	dest = (getattr(doc, "ffl_destination_ffl", None) or "").strip()
 	if dest:
+		refuse_own_license(dest)
 		shippable, reason = atf_record_shippable(
 			dest, posting_date=posting, require_address=False)
 		if not shippable:
@@ -193,7 +209,13 @@ def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 		as_dict=True,
 	)
 	if not info or not info.is_ffl_dealer:
-		return  # retail path — the 4473 gate owns this case
+		if getattr(doc, "doctype", "") == "Delivery Note":
+			# It has no 4473 fields and no destination FFL, so nothing could prove this handover.
+			frappe.throw(
+				_("{0} is not a licensed dealer, so a firearm cannot leave on a Delivery Note. Ring it on "
+					"the register with its 4473, or ship it from Pending Order with Dispose.").format(customer),
+				title=_("Firearm needs a 4473"))
+		return  # the invoices' 4473 gate owns this case
 
 	shippable, reason = customer_ffl_shippable(info, posting_date=posting)
 	if not shippable:
@@ -209,6 +231,8 @@ def create_dealer_dispositions(doc, method: str | None = None) -> None:
 	while it's still on the shelf."""
 	from ffl_core.compliance.channel_invoice import is_fulfilled_elsewhere
 
+	if int(getattr(doc, "is_return", 0) or 0):
+		return  # the gun comes back; cancelling the sale's own disposition undoes the book entry
 	if is_fulfilled_elsewhere(doc):
 		# The gun's bound-book exit was booked on the record that fulfilled
 		# it — a channel order, or an extension's own document (an outbound
@@ -257,9 +281,9 @@ def _resolve_transfer_target(doc) -> tuple[str, str] | None:
 
 
 def _register_dispositions(doc, *, destination: str, disposition_type: str,
-		link_field: str) -> list[str]:
+		link_field: str, serials: set[str] | None = None) -> list[str]:
 	"""Insert + submit one FFL Disposition per regulated-firearm serial on the
-	doc. Idempotent via the {serial, link_field, docstatus<2} guard so hook
+	doc (only those in ``serials``, when given). Idempotent via the {serial, link_field, docstatus<2} guard so hook
 	re-runs and the manual dispose path never double-book. Returns the names
 	created this call. Does NOT enqueue FastBound — the disposition's own
 	on_submit hook (ffl_integrations) does, after commit."""
@@ -269,6 +293,10 @@ def _register_dispositions(doc, *, destination: str, disposition_type: str,
 		if not is_regulated_firearm_item(row.item_code):
 			continue
 		for serial in serials_for_line(row):
+			if serials is not None and serial not in serials:
+				continue
+			if row.get("pos_invoice") and covered_serials_for_invoice(row.pos_invoice, [serial]):
+				continue  # it left on the 4473 of its register ticket, which booked the exit
 			name = book_disposition(
 				serial=serial, item=row.item_code, link_field=link_field,
 				link_name=doc.name, destination=destination,
@@ -341,7 +369,8 @@ def cancel_dealer_dispositions(doc, method: str | None = None) -> None:
 
 
 def _moves_stock(doc) -> bool:
-	if getattr(doc, "doctype", "") == "Delivery Note":
+	# A register ticket's stock leaves with its merge, but the gun is handed over at submit.
+	if getattr(doc, "doctype", "") in ("Delivery Note", "POS Invoice"):
 		return True
 	return bool(int(getattr(doc, "update_stock", 0) or 0))
 
@@ -369,6 +398,5 @@ def _resolve_destination_ffl(ffl_number: str) -> str:
 		frappe.log_error(title="dealer_transfer: FFL lookup failed",
 			message=frappe.get_traceback())
 	frappe.throw(_(
-		"Could not resolve FFL {0} to an ATF record — run Verify FFL on the "
-		"Customer (or check the eZ Check connection) before shipping."
+		"FFL {0} was not found in the ATF records. Run Verify FFL on the customer or supplier before shipping."
 	).format(ffl_number), title=_("Destination FFL Unresolved"))

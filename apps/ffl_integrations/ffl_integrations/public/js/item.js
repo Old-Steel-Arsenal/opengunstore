@@ -1,40 +1,23 @@
-// GunBroker — listing buttons on the Item form.
-//
-// The other half of the channel. A gun priced one by one is listed from its
-// Serial No form (ffl_integrations/public/js/serial_no.js). Ammunition, optics and
-// parts are listed by model from here, as one listing carrying the quantity in
-// stock — and so is a UNIFORM-PRICE gun: one listing standing for the guns that are
-// free to sell, each sale of which staff later name a serial for.
-//
-// Gated before a button is drawn: the integration must be switched on, and the Item
-// must not be a gun priced one by one (that Item has no listing of its own — its
-// guns do — and offering Send here would be a button that can only come back
-// refused). A uniform-price gun gets a Send dialog with its own figures and paid
-// promotions; everything else keeps the shipping prompt. The server re-checks every
-// one of them.
+// GunBroker menu on the Item form: one listing for the quantity in stock (ammunition, optics, parts, and
+// a uniform-price gun). A gun priced one by one is listed from its Serial No form (serial_no.js).
+// The server checks every action again.
 
 frappe.ui.form.on('Item', {
 	refresh(frm) {
 		if (frm.is_new()) return;
 
-		// Defaults to FALSE when the server did not say, so a boot hiccup hides
-		// the buttons rather than offering actions that would come back refused.
 		const sw = window.ffl && window.ffl.switches;
 		if (!sw || !sw.gunbrokerEnabled()) return;
 
-		// cint(), not Boolean(): a Check field arrives as "0"/"1" on some paths
-		// and Boolean("0") is true — which would put listing buttons on exactly
-		// the Items that must not have them.
+		// cint(), not Boolean(): a Check field can arrive as "0", which Boolean() reads as true.
 		if (cint(frm.doc.is_firearm) && !cint(frm.doc.uniform_sell_price)) return;
 
 		_gbItemButtons(frm);
 	},
 });
 
-// Every listing carries a buyer-paid shipping rate, and the person pressing
-// Send decides it. The store default is offered; a different figure is saved
-// on the record and used from then on. Leaving the default as it is sends
-// nothing, so the record keeps following the default when that changes.
+// The store's shipping rate is offered. A different figure is saved on the record; leaving the default
+// sends nothing, so the record keeps following it.
 function _gbAskShipping(frm, doctype, then) {
 	frappe.call({
 		method: 'ffl_integrations.gunbroker.client_api.listing_ship_cost',
@@ -46,9 +29,7 @@ function _gbAskShipping(frm, doctype, then) {
 				fieldtype: 'Currency', fieldname: 'ship_cost', reqd: 1,
 				label: __('Shipping cost (buyer pays)'),
 				default: own > 0 ? own : dflt,
-				description: own > 0
-					? __('Saved on this record. The store default is {0}.', [format_currency(dflt)])
-					: __('The store default. Change it to set a rate for this record only.'),
+				description: own > 0 ? __('Store default: {0}', [format_currency(dflt)]) : '',
 			}], function (values) {
 				const chosen = flt(values.ship_cost);
 				then(own <= 0 && chosen === dflt ? null : chosen);
@@ -57,12 +38,8 @@ function _gbAskShipping(frm, doctype, then) {
 	});
 }
 
-// A uniform-price gun's model listing: what it would carry now, so the person
-// pressing Send decides with the figures in front of them. The title, price and
-// category follow the Item (and the web store's price today), so the only choices
-// here are the shipping rate and GunBroker's paid promotions. Those cost extra,
-// can only be bought now (GunBroker has no call that adds one to a live listing),
-// and are NOT bought again when POS puts a sold-out model back up by itself.
+// A uniform-price gun: what the listing would carry now, the shipping rate and GunBroker's paid
+// promotions (bought with the listing, never added to a live one).
 function _gbAskModel(frm, then) {
 	frappe.call({
 		method: 'ffl_integrations.gunbroker.client_api.item_listing_offer',
@@ -77,40 +54,37 @@ function _gbAskModel(frm, then) {
 			const catText = cat.id
 				? `${cat.id} ${esc(cat.name || '')}`.trim()
 				: `<span class="text-danger">${__('none configured')}</span>`;
-			const priceText = o.on_sale
-				? __('{0} — on sale{1} (regular {2})', [format_currency(o.price),
-					o.sale_to ? __(' until {0}', [frappe.datetime.str_to_user(o.sale_to)]) : '',
-					format_currency(o.regular_price)])
-				: format_currency(o.price);
+			const price = format_currency(o.price);
+			const priceText = !o.on_sale ? price
+				: o.sale_to ? __('{0}, on sale until {1}', [price, frappe.datetime.str_to_user(o.sale_to)])
+					: __('{0}, on sale', [price]);
 			const sellable = o.sellable === null || o.sellable === undefined
 				? `<span class="text-danger">${__('could not be worked out')}</span>`
 				: esc(String(o.sellable));
 			const rows = [
 				[__('Guns to offer'), sellable],
 				[__('Price'), priceText],
+				...(o.on_sale ? [[__('Regular price'), format_currency(o.regular_price)]] : []),
 				[__('Category'), catText + (cat.ambiguous
-					? ` <span class="text-danger">${__('— needs a year made or a GunBroker Category ID on the Item')}</span>`
+					? `<div class="text-danger">${__('Set the year made or the GunBroker Category ID on the Item.')}</div>`
 					: '')],
 			];
 			frappe.prompt([
 				{ fieldtype: 'HTML', fieldname: 'summary',
-					options: `<table class="table table-bordered" style="margin-bottom:10px">${rows.map(
+					options: `<table class="table table-bordered">${rows.map(
 						([k, v]) => `<tr><td style="width:40%"><b>${k}</b></td><td>${v}</td></tr>`,
-					).join('')}</table>
-					<div class="text-muted small">${__('The listing follows this Item: the price changes with the web store\'s (promotions included), and the number of guns with what can be sold on every channel.')}</div>` },
+					).join('')}</table>` },
 				{ fieldtype: 'Currency', fieldname: 'ship_cost', reqd: 1,
 					label: __('Shipping cost (buyer pays)'),
 					default: own > 0 ? own : dflt,
-					description: own > 0
-						? __('Saved on this Item. The store default is {0}.', [format_currency(dflt)])
-						: __('The store default. Change it to set a rate for this Item only.') },
-				// Same wording as the Serial No dialog: it is the same GunBroker charge.
+					description: own > 0 ? __('Store default: {0}', [format_currency(dflt)]) : '' },
 				{ fieldtype: 'Section Break', fieldname: 'gb_sec_premium', label: __('Paid promotion') },
 				{ fieldtype: 'HTML', fieldname: 'premium_note',
 					options: `<div class="text-muted small" style="margin-bottom:8px">${
-						__('GunBroker charges extra for each one ticked, every time the listing is created. They can only be chosen now, when the listing is created: POS cannot add them to a listing that is already live. If GunBroker renumbers the listing itself the charge may repeat. A listing POS puts back up after a sell-out never buys them.')
+						__('GunBroker charges extra for each one ticked. They can only be chosen now, when the listing is created. A listing put back up after a sell-out never buys them.')
 						}${premium.featured || premium.showcase || premium.sponsored_onsite || premium.view_counter
-							? ` <b>${__('Ticked because this model had them last time.')}</b>` : ''}</div>` },
+							? ` ${__('Ticked: this model had them last time.')}` : ''}</div>` },
+				{ fieldtype: 'Section Break', fieldname: 'gb_sec_premium_checks', hide_border: 1 },
 				{ fieldtype: 'Check', fieldname: 'premium_featured', label: __('Featured'),
 					default: premium.featured ? 1 : 0 },
 				{ fieldtype: 'Check', fieldname: 'premium_showcase', label: __('Showcase'),
@@ -143,7 +117,7 @@ function _gbItemButtons(frm) {
 
 	if (!frm.doc.gb_item_id) {
 		const relist = cint(frm.doc.gb_delisted) ? 1 : 0;
-		const $send = frm.add_custom_button(__('Send to GunBroker'), function () {
+		frm.add_custom_button(__('Send to GunBroker'), function () {
 			const ask = isModel
 				? _gbAskModel
 				: function (f, cb) { _gbAskShipping(f, 'Item', function (ship) { cb(ship, null); }); };
@@ -157,7 +131,7 @@ function _gbItemButtons(frm) {
 					freeze_message: __('Listing on GunBroker…'),
 					onOk(m) {
 						frappe.show_alert({
-							message: __('Listed on GunBroker — item {0}, {1} available.',
+							message: __('Listed on GunBroker as item {0}, {1} available.',
 								[m.gb_item_id, m.quantity]),
 							indicator: 'green',
 						}, 7);
@@ -166,7 +140,6 @@ function _gbItemButtons(frm) {
 				});
 			});
 		}, GROUP);
-		$send.removeClass('btn-default').addClass('btn-success');
 	}
 
 	if (frm.doc.gb_item_id) {
@@ -185,9 +158,7 @@ function _gbItemButtons(frm) {
 			});
 		}, GROUP);
 
-		// The quantity normally looks after itself — every stock movement pushes
-		// it. This is the repair for a count that has drifted, which is why it
-		// says what the two numbers were rather than just "done".
+		// Every stock movement sends the quantity; this repairs a count that has drifted.
 		frm.add_custom_button(__('Sync GunBroker Quantity'), function () {
 			_gbItemCall(frm, {
 				method: 'ffl_integrations.gunbroker.client_api.sync_item_quantity_now',
@@ -214,9 +185,10 @@ function _gbItemButtons(frm) {
 			});
 		}, GROUP);
 
-		const $end = frm.add_custom_button(__('End GunBroker Listing'), function () {
+		frm.add_custom_button(__('End GunBroker Listing'), function () {
 			frappe.confirm(
-				__('End this model\'s GunBroker listing? It will not go back up on its own, even when more stock arrives — send it again by hand.'),
+				__('End the GunBroker listing of {0}? It does not go back up when stock arrives. To list it again, press Send to GunBroker.',
+					[frappe.utils.escape_html(frm.doc.item_name || frm.doc.name)]),
 				function () {
 					_gbItemCall(frm, {
 						method: 'ffl_integrations.gunbroker.client_api.end_item_listing_now',
@@ -225,13 +197,12 @@ function _gbItemButtons(frm) {
 						onOk(m) {
 							if (m.confirmed) {
 								frappe.show_alert({
-									message: __('Ended on GunBroker (confirmed — the listing reads as inactive).'),
+									message: __('Ended on GunBroker.'),
 									indicator: 'green',
 								});
 								return;
 							}
-							// Not ended. Until somebody ends it there, it can still
-							// be bought — and the stock behind it is spoken for.
+							// Not ended: until somebody ends it there, it can still be bought.
 							frappe.msgprint({
 								title: __('End it on GunBroker by hand'),
 								message: `${frappe.utils.escape_html(m.message || '')}
@@ -242,7 +213,6 @@ function _gbItemButtons(frm) {
 					});
 				});
 		}, GROUP);
-		$end.removeClass('btn-default').addClass('btn-danger');
 	}
 }
 
@@ -257,8 +227,6 @@ function _gbItemCall(frm, opts) {
 			if (m.ok) {
 				opts.onOk(m);
 			} else {
-				// Neither ok nor a named refusal: say so rather than reloading
-				// the form and leaving the operator to guess whether it worked.
 				frappe.msgprint({
 					title: __('Not sent to GunBroker'),
 					message: m.message || __('GunBroker did not answer. Nothing was changed.'),
@@ -271,8 +239,7 @@ function _gbItemCall(frm, opts) {
 }
 
 function _gbItemWarnings(warnings, url) {
-	// Show every warning the server sent (unknown keys escaped) so a new one is
-	// never silently dropped; same table as _gbShowWarnings on the Serial No form.
+	// Unknown keys are shown too, so a new one is never dropped. Same table as in serial_no.js.
 	const notable = (warnings || []).filter((w) => w !== 'claimed_existing');
 	if (!notable.length) return;
 	const link = url
@@ -281,14 +248,15 @@ function _gbItemWarnings(warnings, url) {
 	const LABELS = {
 		no_upc: __('No UPC, so GunBroker could not fill Manufacturer, Model and Caliber. Add them by hand: {0}, then Edit.', [link]),
 		title_truncated: __('The title was shortened to GunBroker\'s 75-character limit.'),
-		pictures_truncated: __('Some photos were left off — the listing hit the per-listing picture limit.'),
+		pictures_truncated: __('Some photos were left off: the listing is at GunBroker\'s photo limit.'),
 		pictures_partial: __('The listing is live, but some of the extra photos failed to upload. Add them on GunBroker.'),
 		condition_antique_used: __('An antique is always listed as Used, so the condition you picked was not used.'),
 		image_format_skipped: __('A photo was skipped: GunBroker takes JPG, PNG and GIF only.'),
 		image_unreadable: __('A photo could not be read and was left off the listing.'),
-		insecure_image_removed: __('An image in the description pointed at a local address no buyer could reach, and was removed.'),
-		upgraded_to_https: __('Links in the description were switched to https so buyers\' browsers do not block them.'),
-		plain_http_in_text: __('The description mentions an http:// address in its text. Buyers can read it, but it will not be clickable as an asset.'),
+		image_private: __('A photo belongs to another record and was left off. Upload it again on this item.'),
+		insecure_image_removed: __('An image in the description was removed: buyers could not have opened its address.'),
+		upgraded_to_https: __('Links in the description were changed to https.'),
+		plain_http_in_text: __('An http:// address in the description will show as plain text.'),
 	};
 	frappe.msgprint({
 		title: __('Listed, with notes'),
@@ -301,12 +269,12 @@ function _gbItemStatusDialog(m) {
 	if (!m.ok) { frappe.msgprint(__('Could not read the GunBroker status.')); return; }
 	const remote = m.remote || {};
 	const rows = [
-		[__('Local state'), m.state || '—'],
+		[__('State in this POS'), (m.state || '—').replace(/_/g, ' ')],
 		[__('GunBroker item'), m.gb_item_id || '—'],
 		[__('In stock here'), m.quantity_local],
 		[__('Last sent to GunBroker'), m.quantity_pushed],
 		[__('GunBroker answered'), remote.state || '—'],
-		[__('Active on GunBroker'), remote.is_active === undefined ? '—' : String(remote.is_active)],
+		[__('Active on GunBroker'), remote.is_active === undefined ? '—' : remote.is_active ? __('yes') : __('no')],
 		[__('Quantity on GunBroker'), remote.quantity === undefined ? '—' : String(remote.quantity)],
 		[__('Price on GunBroker'), remote.fixed_price === undefined || remote.fixed_price === null
 			? '—' : format_currency(remote.fixed_price)],
@@ -315,7 +283,7 @@ function _gbItemStatusDialog(m) {
 	frappe.msgprint({
 		title: __('GunBroker status'),
 		message: `<table class="table table-bordered" style="margin:0">${rows.map(
-			([k, v]) => `<tr><td style="width:45%"><b>${k}</b></td><td>${frappe.utils.escape_html(String(v))}</td></tr>`,
+			([k, v]) => `<tr><td style="width:45%">${k}</td><td>${frappe.utils.escape_html(String(v))}</td></tr>`,
 		).join('')}</table>`,
 		wide: true,
 	});

@@ -12,6 +12,7 @@ from ffl_core.api.item_admin import (
 	add_stock,
 	set_stock,
 	get_item_stock,
+	get_shelf_qty,
 	on_stock_ledger_entry_change,
 	recompute_item_actual_qty,
 )
@@ -440,7 +441,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		}).insert(ignore_permissions=True)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-SERIAL", 5, warehouse=self._ensure_warehouse())
-		self.assertIn("serial-tracked", str(ctx.exception).lower())
+		self.assertIn("has serial numbers", str(ctx.exception).lower())
 
 	def test_set_stock_negative_qty_throws(self):
 		frappe.get_doc({
@@ -515,6 +516,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-CLEAN", 5, warehouse=warehouse)
 		self.assertIn("no cost on file", str(ctx.exception).lower())
+		self.assertIn("Unit Cost", str(ctx.exception))   # where it can be typed: Actions > Add Stock
 
 	def test_set_stock_allows_for_an_open_register_sale(self):
 		"""A submitted POS Invoice stays out of the stock ledger until the register
@@ -539,6 +541,12 @@ class ItemAdminAddStock(FrappeTestCase):
 		line.db_insert()
 		self.addCleanup(lambda: (frappe.db.delete("POS Invoice Item", {"parent": inv.name}),
 			frappe.db.delete("POS Invoice", {"name": inv.name}), frappe.db.commit()))
+
+		# What Adjust Quantity prefills: saved as it stands, it changes nothing.
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", warehouse), 9.0)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			set_stock("ADDSTOCK-CLEAN", 9, warehouse=warehouse)
+		self.assertIn("nothing to adjust", str(ctx.exception).lower())
 
 		out = set_stock("ADDSTOCK-CLEAN", 8, warehouse=warehouse, reason="Shelf count")
 		self.assertEqual(out["new_qty"], 8.0)
@@ -568,6 +576,15 @@ class ItemAdminAddStock(FrappeTestCase):
 			set_stock("ADDSTOCK-CLEAN", 8, warehouse=warehouse)
 		self.assertIn("nothing to adjust", str(ctx.exception).lower())
 
+	def test_shelf_qty_is_the_count_of_one_warehouse(self):
+		warehouse = self._clean_item()
+		company = frappe.db.get_value("Warehouse", warehouse, "company")
+		other = frappe.db.get_value("Warehouse",
+			{"company": company, "is_group": 0, "disabled": 0, "name": ("!=", warehouse)})
+		add_stock("ADDSTOCK-CLEAN", 7, warehouse=warehouse, rate=5)
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", warehouse), 7.0)
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", other), 0.0)
+
 	def test_set_stock_refuses_a_count_below_an_open_register_return(self):
 		"""An open register return's units are back on the shelf but not yet in the
 		Bin; a shelf count short of them would leave the Bin wrong after the close,
@@ -593,7 +610,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-CLEAN", 2, warehouse=warehouse)
 		msg = str(ctx.exception).lower()
-		self.assertIn("open register return of 3", msg)
+		self.assertIn("(quantity 3)", msg)
 		self.assertIn("close the register", msg)
 		self.assertEqual(float(frappe.db.get_value("Bin",
 			{"item_code": "ADDSTOCK-CLEAN", "warehouse": warehouse}, "actual_qty")), 1.0)
@@ -698,3 +715,67 @@ class ItemAdminAddStock(FrappeTestCase):
 			on_stock_ledger_entry_change(doc, method="on_submit")
 			mock_enqueue.assert_not_called()
 		self.assertEqual(float(frappe.db.get_value("Item", "ADDSTOCK-CLEAN", "actual_qty")), 8.0)
+
+
+class ForceDeleteAllOrNothing(FrappeTestCase):
+	"""A document that cannot be cancelled or deleted stops Force Delete before anything is wiped."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def _sold_item(self):
+		"""An item with five received and two sold on a submitted invoice: (item code, the invoice)."""
+		code = f"FORCE-DEL-{frappe.generate_hash(length=8)}"
+		frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "Misc Accessory",
+			"stock_uom": "Nos", "is_stock_item": 1}).insert(ignore_permissions=True)
+		company = frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name")
+		warehouse = frappe.db.get_value("Warehouse", {"company": company, "warehouse_name": "Stores"})
+		add_stock(code, 5, warehouse=warehouse, rate=10)
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": f"Force Del {frappe.generate_hash(length=6)}",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+		sale = frappe.get_doc({"doctype": "Sales Invoice", "company": company, "customer": customer, "update_stock": 1,
+			"items": [{"item_code": code, "qty": 2, "rate": 25, "warehouse": warehouse}]})
+		sale.insert(ignore_permissions=True)
+		sale.submit()
+		return code, sale
+
+	def test_force_delete_stops_at_a_document_that_cannot_be_cancelled(self):
+		"""A sale of a closed register shift cannot be cancelled: nothing of the item may be wiped."""
+		code, sale = self._sold_item()
+		# What closing the shift writes (a real close needs a profile, a shift and payments).
+		sale.db_set("is_consolidated", 1)
+		log = frappe.new_doc("POS Invoice Merge Log")
+		log.update({"name": f"FORCE-DEL-{frappe.generate_hash(length=8)}", "docstatus": 1, "customer": sale.customer,
+			"consolidated_invoice": sale.name, "pos_closing_entry": "FORCE-DEL-CLOSE"})
+		log.db_insert()
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			force_delete([code], cancel_submitted=True)
+		self.assertIn(sale.name, str(ctx.exception))
+		self.assertTrue(frappe.db.exists("Item", code))
+		self.assertEqual(frappe.db.count("Stock Ledger Entry", {"item_code": code}), 2)
+		self.assertEqual(frappe.db.count("Stock Entry Detail", {"item_code": code, "docstatus": 1}), 1)
+
+	def test_force_delete_cancels_a_credit_note_before_its_sale(self):
+		"""Newest first: ERPNext refuses to cancel a sale its credit note still refers to."""
+		code, sale = self._sold_item()
+		note = frappe.get_doc({"doctype": "Sales Invoice", "company": sale.company, "customer": sale.customer,
+			"is_return": 1, "return_against": sale.name, "update_stock": 1, "items": [{"item_code": code, "qty": -1,
+				"rate": 25, "warehouse": sale.items[0].warehouse, "sales_invoice_item": sale.items[0].name}]})
+		note.insert(ignore_permissions=True)
+		note.submit()
+		out = force_delete([code], cancel_submitted=True)
+		self.assertEqual([c["name"] for c in out["cancelled"]][:2], [note.name, sale.name])
+		self.assertFalse(frappe.db.exists("Item", code))
+		self.assertEqual(frappe.db.get_value("Sales Invoice", sale.name, "docstatus"), 2)
+
+	def test_force_delete_refuses_an_item_with_a_booked_acquisition(self):
+		code, sale = self._sold_item()
+		booked = frappe.new_doc("FFL Acquisition")
+		booked.update({"name": f"FORCE-DEL-{frappe.generate_hash(length=8)}", "docstatus": 1, "company": sale.company,
+			"item": code, "source_name": "Force Del Seller"})
+		booked.db_insert()
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			force_delete([code], cancel_submitted=True)
+		self.assertIn(booked.name, str(ctx.exception))
+		self.assertTrue(frappe.db.exists("Item", code))

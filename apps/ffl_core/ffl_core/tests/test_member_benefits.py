@@ -171,6 +171,11 @@ class Wiring(FrappeTestCase):
 
 		self.assertIn("ffl_core.membership_benefits.extend_bootinfo", _hooks_list("extend_bootinfo"))
 
+	def test_a_members_lines_are_found_by_index(self):
+		"""Without it counting a member's uses reads, and at save locks, every invoice of the period."""
+		for table in ("tabPOS Invoice Item", "tabSales Invoice Item"):
+			self.assertTrue(frappe.db.get_column_index(table, BENEFICIARY_FIELD, unique=False), table)
+
 
 class PlanConfig(_Base):
 
@@ -179,7 +184,7 @@ class PlanConfig(_Base):
 		self.assertTrue(mb.taxed_here(gun_part, COMPANY))
 		for b in (_benefit(mb.ON_ITEM, gun_part, mb.PERCENT, 100), _benefit(mb.ON_ITEM, gun_part, mb.FIXED, 0),
 				_benefit(mb.ON_ITEM, gun_part, mb.AMOUNT, 30)):
-			with self.subTest(b=b), self.assertRaisesRegex(frappe.ValidationError, "cannot be given for free"):
+			with self.subTest(b=b), self.assertRaisesRegex(frappe.ValidationError, "member price cannot be 0"):
 				_plan(b)
 
 	def test_free_untaxed_service_saves(self):
@@ -751,7 +756,7 @@ class PostingDay(_Base):
 		inv.submit()
 
 	def _refused_then_list_price(self, draft):
-		with self.assertRaisesRegex(mb.MemberPriceChanged, "started on another day"):
+		with self.assertRaisesRegex(mb.MemberPriceChanged, "press Complete Order again"):
 			self._complete(frappe.get_doc("POS Invoice", draft.name))
 		inv = frappe.get_doc("POS Invoice", draft.name)
 		inv.save()
@@ -827,7 +832,7 @@ class UnitsOfMeasure(_Base):
 		self.assertIn("10 left today, this line has 20", mb.member_price(self.cust, self.ammo, qty=20)["notice"])
 
 	def test_a_free_box_of_a_taxed_item_is_refused_at_plan_save(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "cannot be given for free"):
+		with self.assertRaisesRegex(frappe.ValidationError, "member price cannot be 0"):
 			_plan(_benefit(mb.ON_ITEM, self.ammo, mb.AMOUNT, 1))
 
 

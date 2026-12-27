@@ -50,7 +50,7 @@ for part in build guards deps reload; do
 	start "ext_replay-$part" env EXT_TEST_PART="$part" deploy/prod/tests/test_ext_replay.sh "$IMAGE"
 done
 start frontend_template deploy/prod/tests/test_frontend_template.sh "$IMAGE"
-for name in ext_agent mcp_deploy prune_images install_new_apps roll_backend extensions_loaded; do
+for name in ext_agent mcp_deploy prune_images install_new_apps roll_backend extensions_loaded auto_deploy prod_bootstrap; do
 	start "$name" "deploy/prod/tests/test_$name.sh"
 done
 

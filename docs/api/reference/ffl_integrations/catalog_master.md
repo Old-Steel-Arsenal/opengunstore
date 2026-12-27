@@ -28,7 +28,7 @@ also lists what the category mirror would do on each store.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/catalog_master.py:715`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/catalog_master.py:717`</sub>
 
 ## `run_category_mirror`
 
@@ -46,4 +46,4 @@ Settings button: run the category mirror now, in its current mode.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/catalog_master.py:474`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/catalog_master.py:477`</sub>

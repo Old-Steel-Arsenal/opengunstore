@@ -14,10 +14,10 @@
   {"fieldname": "department_number", "fieldtype": "Data", "label": "Department #", "reqd": 1, "unique": 1, "in_list_view": 1},
   {"fieldname": "department_name", "fieldtype": "Data", "label": "Department Name", "reqd": 1, "in_list_view": 1},
   {"fieldname": "ffl_required", "fieldtype": "Check", "label": "FFL Required", "default": "0", "in_list_view": 1},
-  {"fieldname": "default_item_group", "fieldtype": "Link", "options": "Item Group", "label": "Default Item Group", "in_list_view": 1, "description": "Item group for RSR products promoted to Items."}
+  {"fieldname": "default_item_group", "fieldtype": "Link", "options": "Item Group", "label": "Default Item Group", "in_list_view": 1}
  ],
  "links": [],
- "modified": "2026-05-05 14:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "RSR Department",

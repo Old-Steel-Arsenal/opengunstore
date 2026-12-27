@@ -123,9 +123,9 @@
 				primary_action: function (v) {
 					var authMode = currentMode();
 					var reason = api.reasonText(v.reason, v.note);
-					if (!v.approver) return error(__('Pick the manager approving.'));
+					if (!v.approver) return error(__('Pick the manager.'));
 					if (!v.secret) return error(authMode === 'pin' ? __('Type the PIN.') : __('Type the password.'));
-					if (!reason) return error(__('Give a reason (Other needs the details).'));
+					if (!reason) return error(v.reason ? __('Type the details.') : __('Pick a reason.'));
 					error('');
 					d.get_primary_btn().prop('disabled', true);
 					post(M + 'approve', Object.assign(api.approveArgs(v.approver, v.secret, authMode, reason), request), __('That PIN is not right.'))
@@ -150,31 +150,28 @@
 				d.fields_dict.secret.set_label(m === 'pin' ? __('PIN') : __('Password'));
 				var u = byUser[d.get_value('approver')];
 				d.fields_dict.switch.$wrapper.html(u && u.has_pin && !u.pin_off
-					? '<a href="#" class="small ffl-pa-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</a>' : '');
-				d.fields_dict.switch.$wrapper.find('.ffl-pa-switch').on('click', function (e) {
-					e.preventDefault();
+					? '<button type="button" class="btn btn-default btn-xs mb-3 ffl-pa-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</button>' : '');
+				d.fields_dict.switch.$wrapper.find('.ffl-pa-switch').on('click', function () {
 					usePassword = !usePassword;
 					d.set_value('secret', '');
 					mode();
 				});
 			}
 			function error(text) {
-				d.fields_dict.err.$wrapper.html(text ? '<div class="text-danger small">' + esc(text) + '</div>' : '');
+				d.fields_dict.err.$wrapper.html(text ? '<p class="text-danger" role="alert">' + esc(text) + '</p>' : '');
 			}
+			var cell = function (v, bold) {
+				var money = v == null ? '' : typeof v === 'number' ? format_currency(v) : esc(v);
+				return '<td class="text-right" style="white-space:nowrap">' + (bold ? '<b>' + money + '</b>' : money) + '</td>';
+			};
 			var table = api.summaryRows(res).map(function (r) {
-				var money = function (v) { return typeof v === 'number' ? format_currency(v) : esc(v); };
-				var bold = r.kind === 'returned' ? '' : '<b>';
-				return '<tr><td>' + esc(r.kind === 'discount' || r.kind === 'refund' ? __(r.what) : r.what) + '</td><td class="text-right text-muted">'
-					+ (r.from == null ? '' : money(r.from)) + '</td><td class="text-right">' + bold + money(r.to)
-					+ (bold ? '</b>' : '') + '</td></tr>';
+				return '<tr><td>' + esc(r.kind === 'discount' || r.kind === 'refund' ? __(r.what) : r.what) + '</td>'
+					+ cell(r.from) + cell(r.to, r.kind !== 'returned') + '</tr>';
 			}).join('');
-			var isReturn = !!res.refund;
-			d.fields_dict.lines.$wrapper.html('<p class="text-muted" style="margin-bottom:6px">'
-				+ esc(isReturn ? __('This return gives money back. A manager approves it with their PIN.')
-					: __('These prices are lower than the list price. A manager approves them with their PIN.')) + '</p>'
-				+ '<table class="table table-sm"><thead><tr><th></th><th class="text-right">' + esc(isReturn ? '' : __('List'))
-				+ '</th><th class="text-right">' + esc(isReturn ? __('Back') : __('Now')) + '</th></tr></thead><tbody>' + table + '</tbody></table>'
-				+ (users.length ? '' : '<div class="text-danger small">' + esc(__('No manager is set up to approve prices.')) + '</div>'));
+			d.fields_dict.lines.$wrapper.html('<table class="table table-sm">'
+				+ (res.refund ? '' : '<thead><tr><th></th><th class="text-right">' + esc(__('List')) + '</th><th class="text-right">' + esc(__('Now')) + '</th></tr></thead>')
+				+ '<tbody>' + table + '</tbody></table>'
+				+ (users.length ? '' : '<p class="text-danger">' + esc(__('No manager is set up to approve prices.')) + '</p>'));
 			d.fields_dict.secret.$input && d.fields_dict.secret.$input.attr({ autocomplete: 'off', inputmode: 'numeric' });
 			d.onhide = function () { if (!done) resolve(null); };
 			mode();

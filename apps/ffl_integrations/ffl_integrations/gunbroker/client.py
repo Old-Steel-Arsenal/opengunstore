@@ -50,6 +50,7 @@ travels in a login body and the DevKey in a header. Failures carry the first
 """
 from __future__ import annotations
 
+import hmac
 import random
 import re
 import time
@@ -161,17 +162,6 @@ def kv_key(value: Any, default: Any = None) -> Any:
 	if value is None:
 		return default
 	return value
-
-
-def kv_value(value: Any, default: str = "") -> str:
-	"""The LABEL out of a GunBroker enum field (see :func:`kv_key`)."""
-	if isinstance(value, dict):
-		for v in value.values():
-			return str(v)
-		return default
-	if value is None:
-		return default
-	return str(value)
 
 
 def parse_gb_datetime(value: Any) -> datetime | None:
@@ -359,8 +349,7 @@ class GunBrokerConfig(RedactedRepr):
 
 		if not gunbroker_enabled():
 			raise GunBrokerConfigError(
-				"GunBroker integration is switched off (GunBroker Settings → Enable "
-				"GunBroker Integration).")
+				"GunBroker is switched off (GunBroker Settings → Enable GunBroker Integration).")
 
 		settings = frappe.get_single(SETTINGS_DOCTYPE)
 		sandbox = sandbox_mode()
@@ -368,9 +357,8 @@ class GunBrokerConfig(RedactedRepr):
 		key = dev_key(sandbox)
 		if not key:
 			raise GunBrokerConfigError(
-				f"The {'sandbox' if sandbox else 'production'} GunBroker DevKey is not "
-				f"configured (site config `{DEV_KEY_CONF[sandbox]}`). It is not "
-				f"substituted with the other environment's key.")
+				f"The {'sandbox' if sandbox else 'production'} GunBroker DevKey is not set (site config "
+				f"`{DEV_KEY_CONF[sandbox]}`).")
 
 		username = (settings.username or "").strip()
 		password = settings.get_password("password", raise_exception=False) or ""
@@ -469,7 +457,11 @@ class GunBrokerClient:
 
 	@property
 	def _token_cache_key(self) -> str:
-		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}"
+		"""One entry per sign-in, so changed credentials never reuse the old account's
+		token. Keyed with the DevKey: the cache must not hold a plain hash of a password."""
+		who = hmac.new(self.config.dev_key.encode(),
+			f"{self.config.username}\0{self.config.password}".encode(), "sha256").hexdigest()[:16]
+		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}:{who}"
 
 	def cached_token(self) -> str:
 		"""The access token currently in the shared cache, or "" — no login."""
@@ -769,20 +761,6 @@ class GunBrokerClient:
 		"""
 		return self._request("DELETE", f"/Items/{item_id}")
 
-	def delete_listings(self, item_ids: list[str]) -> Any:
-		"""``DELETE /Items/?itemIds=a,b`` — end several listings in one call.
-
-		ONLY the ids echoed back under ``successfullyEndedItems`` may be treated
-		as ended. The shape of the failure half of that response has never been
-		observed, so nothing may parse it speculatively — anything not listed as
-		succeeded goes back through :meth:`delete_listing` one at a time.
-
-		The batch ceiling the callers use (50) is an assumption, not a measured
-		limit: the only batch ever sent held two ids.
-		"""
-		return self._request("DELETE", "/Items/",
-			params={"itemIds": ",".join(str(i) for i in item_ids)})
-
 	def get_item(self, item_id: str) -> dict:
 		"""``GET /Items/{itemID}`` — full detail for one listing.
 
@@ -971,8 +949,8 @@ class GunBrokerClient:
 		unknown = [k for k in flags if k not in self._SETTABLE_FLAGS]
 		if unknown:
 			raise GunBrokerError(
-				f"refusing to send GunBroker order flag(s) {', '.join(sorted(unknown))}: "
-				f"only {', '.join(self._SETTABLE_FLAGS)} may be set from POS",
+				f"refusing to send GunBroker order flags {', '.join(sorted(unknown))}: only "
+				f"{', '.join(self._SETTABLE_FLAGS)} may be set from the POS",
 				terminal=True)
 		body = {key: bool(value) for key, value in flags.items()}
 		if not body:

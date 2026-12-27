@@ -22,9 +22,9 @@ status "Failed" rather than raising.
 |---|---|---|---|---|
 | `customer_name` | string | yes | — | Customer with a non-empty ffl_number. |
 
-**Returns:** {ok, status, licensee_name, expiry_date}.
+**Returns:** {ok, status, licensee_name, expiry_date, error}. ``error`` is why the ATF could not be asked, else None.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:47`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:53`</sub>
 
 ## `verify_own_ffl`
 
@@ -32,7 +32,7 @@ status "Failed" rather than raising.
 
 **Auth (derived from code):** Roles: System Manager
 
-Live-verify the store's own FFL (FFL Settings → Our FFL Licence Number).
+Live-verify the store's own FFL (FFL Settings → Our FFL License Number).
 
 The Test Connection of the FFL Settings form: exercises the configured
 provider end to end without stamping anything. Provider outages come
@@ -40,7 +40,7 @@ back as status "Failed" with the reason rather than a traceback.
 
 **Returns:** {ok, status, licensee_name, expiry_date, error}. ``ok`` is true only for status "Verified".
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:85`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:93`</sub>
 
 ## `verify_supplier_ffl`
 
@@ -58,6 +58,6 @@ ez_check_status/licensee/expiry; a provider outage stamps status
 |---|---|---|---|---|
 | `supplier_name` | string | yes | — | Supplier with a non-empty ffl_number. |
 
-**Returns:** {ok, status, licensee_name, expiry_date}.
+**Returns:** {ok, status, licensee_name, expiry_date, error}. ``error`` is why the ATF could not be asked, else None.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:67`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check_api.py:74`</sub>

@@ -85,7 +85,7 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `<call>() is not allowed` | No `eval`, `exec`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, `pty.spawn`, `asyncio.create_subprocess_*`, `frappe.utils.execute_in_shell`, `frappe.commands.popen`, `pickle.loads`: not under another name, not as a value, not as a string for `frappe.get_attr` or `frappe.enqueue`. |
 | `<call>() with a computed name: say in a comment what it loads` (warn) | Import by a fixed name where you can. |
 | `verify=False disables TLS checks` | Remove it; fix the certificate instead. |
-| `string mentions '<s>' — extensions never touch site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
+| `string mentions '<s>'. An extension never touches site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
 
 Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions.
 
@@ -122,7 +122,7 @@ Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions
 | `<wheel> installs a top-level '<name>': the core, this extension or another extension on this server already owns that name` | Drop the wheel or vendor it under your own package. |
 | `<wheel>: <member> must not be in the package (<suffix> files)` | The wheel contains compiled code, keys or dumps: find a pure one. |
 | `the package and its wheels unpack to more than 200 MB` | Trim the package. |
-| `<where>: <spec> is not satisfied (<found>) — bundle a pure-Python wheel in wheels/ or use the core's version` | Bundle a matching wheel, or relax the requirement to the core's version. |
+| `<where>: <spec> is not satisfied (<found>). Bundle a pure-Python wheel in wheels/ or use the core's version` | Bundle a matching wheel, or relax the requirement to the core's version. |
 | `<where>: '<spec>' is not a valid requirement (…)` / `its marker cannot be evaluated (…)` | Fix the requirement string. |
 
 ## package (zips only)

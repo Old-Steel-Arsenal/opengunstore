@@ -81,6 +81,21 @@ class TestMatchIncoming(_IncomingBase):
 		c = next(c for c in rb.match_incoming("DC-ACC")["candidates"] if c["do_name"] == new.name)
 		self.assertEqual(c["package_index"], "2/2")
 
+	def test_received_orders_are_not_read_but_still_count_as_parcels(self):
+		line = {"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1}
+		source = ("Sales Invoice", "SI-PKG-2")
+		done = self._placed([{**line, "invoiced_qty": 1, "received_qty": 1}], "2026-09-10 10:00:00",
+			status="Complete", source=source)
+		frappe.db.set_value("Distributor Order", done.name, "receive_status", "Received")
+		new = self._placed([line], "2026-09-11 10:00:00", source=source)
+		old = self._placed([line], "2026-09-12 10:00:00")
+		frappe.db.set_value("Distributor Order", old.name, "receive_status", None)   # before the field existed
+		read = {r["do_name"] for r in rb._incoming_line_rows()}
+		self.assertNotIn(done.name, read)
+		self.assertLessEqual({new.name, old.name}, read)
+		candidates = {c["do_name"]: c["package_index"] for c in rb.match_incoming("DC-ACC")["candidates"]}
+		self.assertEqual((candidates[new.name], candidates[old.name]), ("2/2", ""))
+
 	def test_non_staff_is_refused(self):
 		frappe.set_user("Guest")
 		try:
@@ -174,11 +189,91 @@ class TestReceiveLines(_IncomingBase):
 			"received_qty"), 2)
 		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Partial")
 
+	def test_the_date_on_receive_goods_is_the_receipts(self):
+		friday = frappe.utils.add_days(frappe.utils.nowdate(), -3)
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1, "unit_cost": 1.0}],
+			status="Placed")
+		out = rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}],
+			warehouse=self._warehouse, posting_date=friday)
+		self.assertEqual(str(frappe.db.get_value("Purchase Receipt", out["name"], "posting_date")), friday)
+
 	def test_over_receipt_is_refused(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1,
 			"unit_cost": 1.0}], status="Placed")
 		with self.assertRaises(frappe.ValidationError):
 			rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 2}])
+
+	def test_a_unit_shipped_before_the_house_killed_the_line_is_still_received(self):
+		"""The house shipped 1 of 2, then killed the rest: the parcel is on its way, the second unit is not."""
+		do = self._do([
+			{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2, "ack_qty": 2, "invoiced_qty": 1, "unit_cost": 1.0,
+				"line_status": "Killed"},
+			{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1, "ack_qty": 1, "unit_cost": 400.0},
+			{"sku": "DC-ACC-2", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1, "line_status": "Killed"}],
+			status="Placed")
+		short, gun = do.lines[0].name, do.lines[1].name
+		rb.receive_lines(do.name, [{"line_name": gun, "qty": 1, "serials": ["KILLED-LEG-1"]}], warehouse=self._warehouse)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Partial")
+		listed = next(o for g in rb.list_incoming()["groups"] for o in g["orders"] if o["do_name"] == do.name)
+		self.assertEqual((listed["expected"], listed["outstanding"]), (1, 1))
+		self.assertEqual([(l["line_name"], l["outstanding"]) for l in listed["lines"]], [(short, 1)])
+		with self.assertRaises(frappe.ValidationError):
+			rb.receive_lines(do.name, [{"line_name": short, "qty": 2}], warehouse=self._warehouse)
+		rb.receive_lines(do.name, [{"line_name": short, "qty": 1}], warehouse=self._warehouse)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Received")
+
+	def _poll(self, do, *invoiced):
+		from unittest import mock
+		from ffl_integrations.distributor import tasks
+
+		answer = {"lines": [{"sku": ln.sku, "invoiced_qty": n} for ln, n in zip(do.lines, invoiced)]}
+		with mock.patch.object(tasks, "_provider_for",
+				return_value=mock.Mock(get_order_status=lambda _n: answer)), \
+				mock.patch.object(tasks, "notify_admins"):
+			tasks.poll_order(do.name)
+
+	def _statuses(self, do):
+		return frappe.db.get_value("Distributor Order", do.name, ["status", "receive_status"])
+
+	def test_closing_an_order_whose_goods_are_in_leaves_nothing_to_receive(self):
+		from unittest import mock
+		from ffl_integrations.distributor import api as dist_api
+
+		do = self._do([{"sku": sku, "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1, "unit_cost": 1.0}
+			for sku in ("DC-ACC", "DC-ACC-2")], status="Placed")
+		self._poll(do, 1, 0)
+		rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}], warehouse=self._warehouse)
+		self.assertEqual(self._statuses(do), ("Partially Shipped", "Partial"))
+		with mock.patch("ffl_core.alerts.notify_staff") as bell:
+			dist_api.close_short_order(do.name)
+		self.assertEqual(self._statuses(do), ("Complete", "Received"))
+		bell.assert_not_called()   # nothing shipped just now
+
+	def test_an_order_closed_before_its_parcel_is_in_waits_for_it(self):
+		from ffl_integrations.distributor import api as dist_api
+
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 5, "ack_qty": 5, "unit_cost": 1.0}],
+			status="Placed")
+		self._poll(do, 3)
+		rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}], warehouse=self._warehouse)
+		dist_api.close_short_order(do.name)
+		self.assertEqual(self._statuses(do), ("Complete", "Partial"))
+		rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 2}], warehouse=self._warehouse)
+		self.assertEqual(self._statuses(do), ("Complete", "Received"))
+
+	def test_all_the_house_took_of_a_line_is_received_whichever_comes_first(self):
+		"""The house took 3 of 5: the parcel beats the poll, or the poll beats the parcel."""
+		for parcel_first in (True, False):
+			with self.subTest(parcel_first=parcel_first):
+				do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 5, "ack_qty": 3,
+					"unit_cost": 1.0}], status="Placed")
+				if not parcel_first:
+					self._poll(do, 3)
+				rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 3}], warehouse=self._warehouse)
+				if parcel_first:
+					self.assertEqual(self._statuses(do), ("Placed", "Partial"))
+					self._poll(do, 3)
+				self.assertEqual(self._statuses(do), ("Complete", "Received"))
 
 	def test_gun_takes_the_receiver_serial_not_the_order_echo(self):
 		do = self._do([{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1, "ack_qty": 1,

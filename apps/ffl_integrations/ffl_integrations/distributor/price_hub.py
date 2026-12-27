@@ -12,6 +12,7 @@ from frappe.utils import add_days, cint, flt, nowdate
 from ffl_integrations.distributor import catalog, remote_catalog
 from ffl_integrations.distributor.api import ORDER_ROLES
 from ffl_integrations.distributor.items import local_item
+from ffl_integrations.distributor.receive_bridge import expected_qty
 
 RECEIPTS = 5
 # The window drawn when everything the service keeps is too much to return whole.
@@ -174,8 +175,8 @@ def _on_order(item_code) -> int:
 	"""Units of the Item on open store-bound distributor orders that have not come
 	in: what the house said it is sending (the larger of acked and invoiced) — or,
 	on an order it has not answered yet, what was asked for — less what was received
-	or covered from the shelf. A killed line sends nothing, and so does a line the
-	house answered with none."""
+	or covered from the shelf (``receive_bridge.expected_qty``). A line the house
+	answered with none sends nothing."""
 	orders = dict(frappe.get_all("Distributor Order", fields=["name", "status"], as_list=True, filters={
 		"order_type": ("in", _STORE_BOUND), "status": ("not in", _ORDER_OVER)}))
 	if not orders:
@@ -185,10 +186,8 @@ def _on_order(item_code) -> int:
 			filters={"parent": ("in", list(orders)), "item_code": item_code},
 			fields=["parent", "wish_qty", "ack_qty", "invoiced_qty", "received_qty", "substituted_qty",
 				"line_status"]):
-		if (l.line_status or "") == "Killed":
-			continue
-		coming = max(cint(l.ack_qty), cint(l.invoiced_qty))
-		if not coming and orders[l.parent] in _ORDER_UNANSWERED:
+		coming = expected_qty(l)
+		if not coming and l.line_status != "Killed" and orders[l.parent] in _ORDER_UNANSWERED:
 			coming = cint(l.wish_qty)
 		total += max(0, coming - cint(l.received_qty) - cint(l.substituted_qty))
 	return total

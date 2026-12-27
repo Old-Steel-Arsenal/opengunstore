@@ -162,7 +162,7 @@ class TestMarkShippedManually(PendingShipFixtures):
 				return_value=([], set(), [])):
 			with self.assertRaises(frappe.ValidationError) as cm:
 				manual_order.mark_shipped_manually(si.name)
-		self.assertIn("no serial/disposition state", str(cm.exception))
+		self.assertIn("no serial number we can read", str(cm.exception))
 
 	def test_noop_when_already_pushed(self):
 		si = self._ship(self._stocked_serial("SS-MARK-3"), update_stock=1)

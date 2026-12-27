@@ -33,6 +33,19 @@ from ffl_woo_sync.woocommerce.webhook import (
 )
 
 
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
+
+
+def setUpModule():
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
+
+
+def tearDownModule():
+	_IS_ITEM.stop()
+
+
 # --------------------------------------------------------------------- helpers
 
 class _Order:

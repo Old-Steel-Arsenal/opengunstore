@@ -1281,16 +1281,16 @@ class SalesReportSummary(FrappeTestCase):
 		self.assertEqual([c["label"] for c in cards],
 			["Net Sales", "Cost", "Goods Profit", "Margin %", "Cost Flags"])
 		self.assertEqual(cards[0]["value"], 300.0)
-		self.assertEqual(cards[0]["indicator"], "Blue")
+		self.assertEqual(cards[0]["indicator"], "Grey")
 		self.assertEqual(cards[2]["value"], 200.0)      # Goods Profit == Total profit
-		self.assertEqual(cards[2]["indicator"], "Green")
-		self.assertAlmostEqual(cards[3]["value"], 66.6667)  # Margin == Total margin
+		self.assertEqual(cards[2]["indicator"], "Grey")
+		self.assertAlmostEqual(cards[3]["value"], 66.7)  # Margin == Total margin
 
 	def test_order_cost_flags_clean_when_zero(self):
 		from ffl_core.ffl_core.report.sales_report.sales_report import _report_summary
 		cards = _report_summary("Order", [{"missing_cost": False}, _order_total()])
 		self.assertEqual(cards[4]["label"], "Cost Flags")
-		self.assertEqual(cards[4]["value"], "✓ Clean")
+		self.assertEqual(cards[4]["value"], "Clean")
 		self.assertEqual(cards[4]["indicator"], "Green")
 
 	def test_order_cost_flags_counts_missing_rows(self):
@@ -1316,7 +1316,7 @@ class SalesReportSummary(FrappeTestCase):
 		self.assertEqual([c["label"] for c in cards],
 			["Net Sales", "Cost", "Goods Profit", "Margin %", "Sales Tax", "Shipping", "Data Flags"])
 		self.assertEqual(cards[0]["value"], 1200.0)       # gross_merch, NOT net_amount
-		self.assertAlmostEqual(cards[3]["value"], 500.0 / 1200.0 * 100)  # profit/gross
+		self.assertAlmostEqual(cards[3]["value"], 41.7)  # profit/gross
 		self.assertEqual(cards[4]["value"], 82.5)         # Sales Tax
 		self.assertEqual(cards[5]["value"], 45.0)         # Shipping
 
@@ -1350,7 +1350,7 @@ class SalesReportSummary(FrappeTestCase):
 		from ffl_core.ffl_core.report.sales_report.sales_report import _report_summary
 		cards = _report_summary("Order", [])
 		self.assertEqual(cards[0]["value"], 0.0)          # Net Sales $0
-		self.assertEqual(cards[4]["value"], "✓ Clean")    # 0 flags → clean, not broken
+		self.assertEqual(cards[4]["value"], "Clean")    # 0 flags → clean, not broken
 
 
 class SalesReportMessage(FrappeTestCase):
@@ -1360,12 +1360,12 @@ class SalesReportMessage(FrappeTestCase):
 	def test_order_view_helper_when_rows_present(self):
 		from ffl_core.ffl_core.report.sales_report.sales_report import _report_message
 		msg = _report_message("Order", [{"invoice": "X"}], {"from_date": "a", "to_date": "b"})
-		self.assertIn("One row per sale", msg)
+		self.assertEqual("", msg)
 
 	def test_product_view_helper_mentions_csv(self):
 		from ffl_core.ffl_core.report.sales_report.sales_report import _report_message
 		msg = _report_message("Product", [{"invoice": "X"}], {"from_date": "a", "to_date": "b"})
-		self.assertIn("CSV", msg)
+		self.assertEqual("", msg)
 
 	def test_empty_period_friendly_message(self):
 		from ffl_core.ffl_core.report.sales_report.sales_report import _report_message

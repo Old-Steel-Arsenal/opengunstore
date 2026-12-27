@@ -3,7 +3,8 @@
 The webhook can silently swallow an order (handler exception → rollback → still
 returns 200, so WooCommerce never retries). This scheduled audit is the backstop:
 it pulls recent WooCommerce orders and flags any that SHOULD be in ERP but have
-no Woo Online Order. Alert only — never auto-create.
+no Woo Online Order. Alert only — never auto-create. An order on file that missed a
+change is read again and put through the webhook's handler.
 
 Covered: the should-exist predicate, the missing-order set (pure), the per-site
 glue (client + ERP lookup + alert), and the schedule gate (enabled + throttle).
@@ -16,7 +17,9 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
-from ffl_woo_sync.woocommerce import order_audit
+from ffl_core.tests.test_preorder_handover import _units_in
+from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
+from ffl_woo_sync.woocommerce import order_audit, webhook
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
@@ -64,7 +67,9 @@ class TestAuditSite(FrappeTestCase):
 		return [
 			patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client),
-			answer_only("frappe.get_all", doctype_is("Woo Online Order"), return_value=existing),
+			answer_only("frappe.get_all", doctype_is("Woo Online Order"), return_value=[
+				frappe._dict(name=f"WOO-ORD-{i}", woo_order_id=i, woo_status="completed", order_total=603.5)
+				for i in existing]),
 			patch("frappe.log_error"),
 		]
 
@@ -178,8 +183,10 @@ class TestWebRevenueBackstop(FrappeTestCase):
 			return f"SI-CANCELLED-{filters['woo_online_order']}" \
 				if filters["woo_online_order"] in cancelled else None
 
-		# The refund-breakdown sweep has its own tests (test_refunds).
+		# The refund-breakdown sweep has its own tests (test_refunds), the closing one too
+		# (test_web_fulfillment).
 		with patch.object(order_audit, "_sweep_pending_refund_breakdowns", return_value=([], [])), \
+			 patch.object(order_audit, "_close_completed_orders", return_value=[]), \
 			 patch.object(order_audit, "_transferred_without_invoice", return_value=list(unbooked)), \
 			 patch.object(order_audit, "_invoiced_without_delivery", return_value=list(undelivered)), \
 			 patch("ffl_woo_sync.woocommerce.revenue.book_web_order_completion",
@@ -494,3 +501,94 @@ class TestMonthEndControl(FrappeTestCase):
 		self.assertEqual(out, {"invoices": ["ACC-SINV-1"], "count": 1})
 		self.assertEqual(q.call_args.kwargs["from_date"], "2026-08-01")
 		self.assertEqual(q.call_args.kwargs["to_date"], "2026-08-31")
+
+
+class CatchingUpMissedChanges(_ShelfOrder):
+	"""An order on file whose webhook was lost (a row race, the POS restarting) is found by the daily
+	audit and put through the webhook's own handler. Real documents; WooCommerce answers from ``self.woo``."""
+
+	def setUp(self):
+		super().setUp()
+		commit = patch("frappe.db.commit")
+		commit.start()
+		self.addCleanup(commit.stop)
+		self.client.get_order.side_effect = lambda woo_id: self.woo[str(woo_id)]
+
+	def _audit(self, *listed: dict, now: dict | None = None) -> None:
+		self.woo = {str(o["id"]): o for o in listed}
+		if now:
+			self.woo[str(now["id"])] = now
+		self.client.list_orders.side_effect = lambda **kw: list(listed) if kw["page"] == 1 else []
+		self.client.get_order.reset_mock()
+		with patch("frappe.enqueue"):
+			self.assertTrue(order_audit._audit_site("retail"))
+
+	def _held_order(self):
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 700, 0)]), [gun])
+		return self._send(body), body, gun
+
+	def test_a_lost_cancellation_releases_the_gun(self):
+		order, body, gun = self._held_order()
+		self._audit({**body, "status": "cancelled"})
+		doc = self._row(order)
+		self.assertEqual((doc.order_status, doc.woo_status), ("Cancelled", "cancelled"))
+		self.assertEqual(frappe.db.get_value("Serial No", gun, ["woo_reserved", "woo_order"]), (0, ""))
+		self.assertTrue(frappe.db.exists("Error Log", {"method": ("like", f"%{body['id']}%missed change was applied")}))
+		self._audit({**body, "status": "cancelled"})
+		self.client.get_order.assert_not_called()
+
+	def test_a_lost_refund_is_recorded(self):
+		order, body, _gun = self._held_order()
+		self._audit({**body, "refunds": [{"id": 81, "total": "-20.00"}]})
+		self.assertEqual([(r.woo_refund_id, r.refund_amount) for r in self._row(order).refunds], [("81", 20)])
+
+	def test_a_lost_status_change_closes_a_loose_goods_order(self):
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+		body = self._body([(self.acc, 1, 60, 0)])
+		order = self._send(body)
+		self._audit({**body, "status": "completed"})
+		self.assertEqual(self._row(order).order_status, "Transferred")
+
+	def test_an_order_in_step_is_left_alone(self):
+		order, body, _gun = self._held_order()
+		before = self._row(order).modified
+		self._audit(body)
+		self.client.get_order.assert_not_called()
+		self.assertEqual(self._row(order).modified, before)
+
+	def test_a_refund_on_a_cancelled_order_is_not_replayed_every_day(self):
+		order, body, _gun = self._held_order()
+		gone = {**body, "status": "cancelled", "refunds": [{"id": 82, "total": "-700.00"}]}
+		self._send(gone)
+		self._audit(gone)
+		self.client.get_order.assert_not_called()
+		self.assertEqual(self._row(order).order_status, "Cancelled")
+
+	def test_a_listing_older_than_the_last_webhook_changes_nothing(self):
+		"""The cancellation landed after the listing was read: the order must not come back to life."""
+		order, body, _gun = self._held_order()
+		self._send({**body, "status": "cancelled"})
+		self._audit(body, now={**body, "status": "cancelled"})
+		self.assertEqual(self._row(order).order_status, "Cancelled")
+
+	def test_an_order_that_never_arrived_is_still_only_reported(self):
+		body = self._body([(self.acc, 1, 60, 0)])
+		self._audit(body)
+		self.assertFalse(frappe.db.exists("Woo Online Order", {"woo_order_id": str(body["id"])}))
+
+	def test_one_order_that_fails_does_not_stop_the_next(self):
+		first, one, _gun = self._held_order()
+		second, two, _gun = self._held_order()
+		real = webhook._handle_order_upsert
+
+		def handler(body):
+			if body["id"] == one["id"]:
+				raise ValueError("boom")
+			return real(body)
+
+		with patch.object(webhook, "_handle_order_upsert", handler), patch("frappe.db.rollback"):
+			self._audit({**one, "status": "cancelled"}, {**two, "status": "cancelled"})
+		self.assertEqual((self._row(first).order_status, self._row(second).order_status),
+			("Pending Fulfillment", "Cancelled"))

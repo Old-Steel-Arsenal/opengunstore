@@ -185,7 +185,6 @@ class TestLocalCatalogEndToEnd(FrappeTestCase):
 		self.assertEqual(do.status, "Draft")
 		self.assertEqual(do.order_type, "Dropship Accessory")
 		self.assertFalse(do.placed_at)
-		self.assertFalse(do.raw_request)
 		self.assertEqual(do.ship_address_state, "GA")
 		self.assertEqual(do.consumer_name, "Test Buyer")
 		self.assertEqual(len(do.lines), 1)

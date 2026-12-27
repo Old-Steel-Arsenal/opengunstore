@@ -684,6 +684,16 @@ class TestCustomerLink(DealPOSCase):
 		deal_customer.ensure_customer(deal2, create=True)
 		self.assertEqual(frappe.db.count("Contact Phone", {"parent": contact2}), 1)
 
+	def test_create_keeps_a_phone_the_contact_holds_as_no_mobile(self):
+		"""A website request's Contact holds the number as its primary phone; the customer's phone is the Contact's mobile."""
+		from ffl_core.crm.web_orders import _contact_of
+
+		phone = "512555" + str(random.randint(1000, 9999))
+		contact = _contact_of(f"{_token()}@example.com", "Pat " + _token(), phone)
+		customer = deal_customer.ensure_customer(_deal(contact), create=True)["customer"]
+		self.assertEqual(frappe.db.count("Contact Phone", {"parent": contact}), 1)
+		self.assertEqual(frappe.db.get_value("Customer", customer, ["mobile_no", "ffl_phone"]), (phone, phone))
+
 	def test_create_makes_one_customer_on_the_deals_contact(self):
 		email = f"{_token()}@example.com"
 		contact = _contact(email, first_name="Morgan " + _token())

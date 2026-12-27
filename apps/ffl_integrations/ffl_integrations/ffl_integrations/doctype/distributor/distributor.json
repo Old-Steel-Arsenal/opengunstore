@@ -54,8 +54,7 @@
   },
   {
    "fieldname": "section_identity",
-   "fieldtype": "Section Break",
-   "label": "Distributor"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "code",
@@ -77,14 +76,13 @@
    "label": "Provider",
    "reqd": 1,
    "in_list_view": 1,
-   "description": "Registered provider code: rsr, ss or lipseys."
+   "description": "One of rsr, ss or lipseys."
   },
   {
    "fieldname": "supplier",
    "fieldtype": "Link",
    "options": "Supplier",
-   "label": "Supplier",
-   "description": "Supplier on receipts and cost invoices for this house."
+   "label": "Supplier"
   },
   {
    "fieldname": "column_identity",
@@ -96,28 +94,28 @@
    "label": "Enabled",
    "default": "0",
    "in_list_view": 1,
-   "description": "Off: this house is not searched, quoted or ordered from."
+   "description": "Off: not searched, quoted or ordered from."
   },
   {
    "fieldname": "dropship_enabled",
    "fieldtype": "Check",
    "label": "Drop-ship",
    "default": "0",
-   "description": "Allow direct-to-buyer and FDS orders."
+   "description": "Orders shipped to the buyer or the buyer's FFL."
   },
   {
    "fieldname": "stocking_enabled",
    "fieldtype": "Check",
    "label": "Stocking",
    "default": "0",
-   "description": "Allow stocking and procure-to-store orders."
+   "description": "Orders shipped to the store."
   },
   {
    "fieldname": "poll_enabled",
    "fieldtype": "Check",
    "label": "Poll orders",
    "default": "0",
-   "description": "Every 30 minutes, pull status, tracking and serials for this house's live orders."
+   "description": "Checks open orders every 30 minutes for status, tracking and serials."
   },
   {
    "fieldname": "priority",
@@ -125,12 +123,11 @@
    "label": "Priority",
    "default": "0",
    "in_list_view": 1,
-   "description": "Lower first: planner column order and the default house; reorder in the Distributors hub."
+   "description": "The lowest is the default. Reorder on the Distributors page."
   },
   {
    "fieldname": "section_notes",
-   "fieldtype": "Section Break",
-   "label": "Notes"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "notes",
@@ -152,13 +149,13 @@
    "fieldtype": "Check",
    "label": "Use its own markup and stock settings",
    "default": "0",
-   "description": "Off uses the defaults on the drop-ship Pricing Settings; on uses the values on this distributor's Pricing and Stock publishing tabs."
+   "description": "Off uses the drop-ship Pricing Settings."
   },
   {
    "fieldname": "default_markup_pct",
    "fieldtype": "Percent",
    "label": "Default markup %",
-   "description": "Used only when no markup rule matches (the drop-ship extension's Pricing Settings) and the product has no MAP or MSRP.",
+   "description": "Used when no markup rule matches and the product has no MAP or MSRP.",
    "depends_on": "eval:doc.override_dropship_defaults"
   },
   {
@@ -202,7 +199,7 @@
    "fieldname": "lead_days_min",
    "fieldtype": "Int",
    "label": "Lead time (business days, from)",
-   "description": "Published to the shop as the product's lead time; leave both blank to publish none."
+   "description": "Shown on the website. Leave both blank to show none."
   },
   {
    "fieldname": "safety_buffer",
@@ -217,7 +214,7 @@
    "fieldtype": "Int",
    "label": "Display cap",
    "default": "5",
-   "description": "Maximum quantity published, whatever the feed says.",
+   "description": "The most units published.",
    "depends_on": "eval:doc.override_dropship_defaults"
   },
   {
@@ -227,15 +224,13 @@
   {
    "fieldname": "lead_days_max",
    "fieldtype": "Int",
-   "label": "Lead time (business days, to)",
-   "description": "Must not be below the 'from' value."
+   "label": "Lead time (business days, to)"
   },
   {
    "fieldname": "zero_stock_when_feed_stale",
    "fieldtype": "Check",
    "label": "Zero stock when the feed is stale",
    "default": "1",
-   "description": "Publish 0 for this house's items while its quantity feed is older than the watchdog threshold.",
    "depends_on": "eval:doc.override_dropship_defaults"
   },
   {
@@ -245,14 +240,13 @@
   },
   {
    "fieldname": "section_catalog",
-   "fieldtype": "Section Break",
-   "label": "Catalog API service for this house"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "catalog_endpoint",
    "fieldtype": "Data",
    "label": "Endpoint",
-   "description": "Leave blank to use the site-wide service on Data Service Settings."
+   "description": "Blank uses Data Service Settings."
   },
   {
    "fieldname": "column_catalog",
@@ -286,7 +280,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-30 12:30:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Distributor",

@@ -26,14 +26,6 @@ def _company(company: str | None) -> str:
 	return company
 
 
-def _gun_row(serial: str) -> dict:
-	row = frappe.db.sql(
-		"SELECT sn.name AS serial, sn.item_code, i.item_name, sn.manufacturer, sn.model_name, "
-		"sn.caliber, sn.storage_location FROM `tabSerial No` sn JOIN `tabItem` i ON i.name = sn.item_code "
-		"WHERE sn.name = %s", (serial,), as_dict=True)
-	return row[0] if row else {}
-
-
 # --------------------------------------------------------------------------- #
 # Reads
 # --------------------------------------------------------------------------- #

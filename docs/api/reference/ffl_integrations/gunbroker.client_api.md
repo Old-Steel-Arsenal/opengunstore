@@ -289,7 +289,7 @@ is already running joins it rather than starting a second.
 
 **Returns:** {"queued": True}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/client_api.py:411`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/client_api.py:410`</sub>
 
 ## `test_connection`
 

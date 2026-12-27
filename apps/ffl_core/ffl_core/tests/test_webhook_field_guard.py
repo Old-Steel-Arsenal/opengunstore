@@ -110,6 +110,36 @@ class WebhookFieldGuard(FrappeTestCase):
 		self.assertEqual(db.fastbound_4473_pdf_url, PDF_URL,
 			"stale save must not blank the 4473 PDF url")
 
+	def test_a_register_that_missed_a_redo_does_not_bring_the_voided_form_back(self):
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+
+		name = self._completed_draft("WFG-S5")
+		frappe.db.set_value("POS Invoice", name, {"fastbound_url": "https://fb.test/list",
+			"ffl_4473_started_at": "2026-01-02 03:04:05"}, update_modified=False)
+		record_4473(form4473_id="WFG-FORM", pos_invoices=["ANOTHER-ORDER", name], nics_status="Proceed",
+			fastbound_disposition_id=DISP_ID)   # as the webhook logs a form that covers two orders
+		register = frappe.get_doc("POS Invoice", name)
+		manager_redo_4473(name, "wrong serial on the form")
+		register.remarks = "calls on Friday"
+		register.flags.ignore_permissions = True
+		register.save()
+
+		self.assertEqual({k: v or "" for k, v in self._four(name).items()}, {"form_4473_status": "Pending",
+			"nics_status": "N/A", "fastbound_disposition_id": "", "fastbound_4473_pdf_url": ""})
+		self.assertEqual([v or "" for v in frappe.db.get_value("POS Invoice", name,
+			["remarks", "fastbound_url", "ffl_4473_started_at"])], ["calls on Friday", "", ""])
+
+	def test_the_group_is_kept_while_the_upgrade_runs(self):
+		from ffl_core.compliance.webhook_fields import protect_webhook_4473_fields
+		from ffl_core.tests.narrow_stubs import before_migrate
+
+		doc = frappe.get_doc("POS Invoice", self._completed_draft("WFG-S6"))
+		doc.form_4473_status = "Pending"
+		with before_migrate("ffl_4473_started_at"):
+			protect_webhook_4473_fields(doc)
+		self.assertEqual(doc.form_4473_status, "Completed")
+
 	def test_legit_server_reset_with_flag_bypasses_guard(self):
 		"""A legitimate server-side reset (e.g. re-opening a 4473) opts out via
 		doc.flags.ignore_webhook_4473_guard and IS allowed to reset the group."""

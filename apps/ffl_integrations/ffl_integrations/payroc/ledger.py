@@ -69,7 +69,7 @@ def payroc_transactions(from_date: str, to_date: str) -> dict:
 	if end < start:
 		frappe.throw(_("to_date is before from_date."))
 	if (end - start).days + 1 > MAX_DAYS:
-		frappe.throw(_("At most {0} days per query — split the range.").format(MAX_DAYS))
+		frappe.throw(_("Pick at most {0} days.").format(MAX_DAYS))
 	if not payroc_ready():
 		frappe.throw(_("Payroc is not configured on this site."))
 
@@ -141,6 +141,9 @@ def _pos_by_order(order_id: str) -> frappe._dict | None:
 	if not order_id:
 		return None
 	doc = ATTEMPT_SUFFIX.sub("", order_id)
+	# A counter order edited since the charge: its record moved to the replacing invoice, stamped.
+	if frappe.db.has_column("Card Terminal Payment", "origin_invoice"):   # not until `bench migrate` ends
+		doc = frappe.db.get_value("Card Terminal Payment", {"origin_invoice": doc}, "sales_invoice") or doc
 	for doctype in ("POS Invoice", "Sales Invoice"):
 		docstatus = frappe.db.get_value(doctype, doc, "docstatus")
 		if docstatus is not None:
@@ -166,13 +169,13 @@ def _pos_refunded(doctype: str, name: str) -> float:
 		return max(rows, reconcile._pos_recorded_refund(name))
 	if doctype == "Sales Invoice":
 		# Card refund (si_reversal) records on the charge row; a void never
-		# reaches the gateway as a REFUND, so VOIDED rows are left out. Same
-		# max() rule as reconcile._captured_charges for a Cancel Order refund.
+		# reaches the gateway as a REFUND, so VOIDED rows are left out. A Cancel
+		# Order refund comes on top, as in reconcile._captured_charges.
 		rows = sum(flt(r.refunded_amount) for r in frappe.get_all("Card Terminal Payment",
 			filters={"sales_invoice": name, "status": ("in", ["CHARGED", "REFUNDED"])},
 			fields=["refunded_amount", "processor"])
 			if (r.processor or reconcile.LEGACY_PROCESSOR) == reconcile.PROCESSOR)
-		return max(rows, reconcile._cancel_order_refund(name))
+		return rows + reconcile._cancel_order_refund(name)
 	if doctype == "Woo Online Order":
 		return sum(flt(x) for x in frappe.get_all("Woo Online Order Refund",
 			filters={"parent": name, "parenttype": "Woo Online Order"},
@@ -203,14 +206,14 @@ def _match(t: dict) -> dict:
 			pos_amount=None if pos.amount is None else flt(pos.amount))
 	if ttype not in ("SALE", "REFUND"):
 		if held:
-			flags.append(f"gateway type {ttype or 'missing'} is not handled here — check by hand")
+			flags.append(f"gateway type {ttype or 'missing'} is not handled here: check it by hand")
 		return row
 	if ttype == "REFUND":
 		return row
 	if not pos:
 		if held and str(row["order_id"] or "").startswith(VT_ORDER_PREFIX):
 			row["source"] = "virtual terminal"
-			flags.append("virtual-terminal charge, not linked to a POS document — "
+			flags.append("virtual-terminal charge, not linked to a POS document: "
 				"match it to the POS card payment by amount, date and approval code")
 		elif held:
 			flags.append("no POS record for this sale")
@@ -303,7 +306,7 @@ def _pos_only_row(client, charge) -> dict:
 			flags = ["not found at the gateway"]
 		else:
 			safe_log_error(f"Payroc ledger: could not read {charge.ref}", frappe.get_traceback())
-			flags = ["gateway read failed — status unknown"]
+			flags = ["gateway read failed: status unknown"]
 	return {"reference": charge.ref, "pos_doctype": charge.doctype, "pos_name": charge.name,
 		"pos_amount": flt(charge.amount), "pos_refunded": flt(charge.refunded_amount),
 		"gateway_status": status, "gateway_date_time": when, "flags": flags}

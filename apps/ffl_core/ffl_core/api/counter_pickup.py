@@ -30,6 +30,10 @@ The Sales Report reports the SALE — the counter order's line, at its price,
 costed from the serial the receive hung on it — and skips the ticket
 (``ffl_counter_order`` set), which would otherwise show as a second, free gun.
 The sale receipt e-mail skips it for the same reason (ffl_core.receipts).
+
+A GunBroker order picked up here has the same ticket (ffl_integrations.gunbroker.pickup),
+linked by ``gunbroker_order``: built by :func:`open_free_ticket`, kept at $0 by the same two
+hooks, and skipped by the same reports. Its money is on the GunBroker invoice.
 """
 from __future__ import annotations
 
@@ -43,6 +47,30 @@ from ffl_core.utils import set_missing_values_keeping_taxes
 
 # POS Invoice → the counter order (Sales Invoice) whose gun it hands over.
 LINK_FIELD = "ffl_counter_order"
+# Every link that makes a POS Invoice a $0 ticket: the counter order's, and the GunBroker
+# order's (ffl_integrations' Custom Field, absent on a site without that app).
+TICKET_LINKS = (LINK_FIELD, "gunbroker_order")
+
+
+def ticket_links() -> list[str]:
+	"""The TICKET_LINKS this site has."""
+	return [f for f in TICKET_LINKS if frappe.db.has_column("POS Invoice", f)]
+
+
+def refuse_gun_on_ticket(link_field: str, order: str, serial: str) -> None:
+	"""A gun whose 4473 is done on the order's pickup ticket stays on the order. Its bound-book entry
+	names the ticket now, and the order only once the ticket is submitted."""
+	tickets = serial and frappe.get_all("POS Invoice", filters={link_field: order, "docstatus": 0}, pluck="name")
+	# A locking read: the 4473 may have come back since this request began.
+	if tickets and frappe.db.get_value("FFL Disposition", {"serial": serial, "linked_pos_invoice": ("in", tickets),
+			"docstatus": ("<", 2)}, "name", for_update=True):
+		frappe.throw(_("The 4473 for {0} is already done on ticket {1}. Have a manager run Redo 4473 before you "
+			"change the gun.").format(serial, ", ".join(tickets)), title=_("4473 already done"))
+
+
+def sales_only() -> dict:
+	"""POS Invoice filters that leave the $0 tickets out: they are not sales."""
+	return {f: ("is", "not set") for f in ticket_links()}
 
 
 def is_pickup_order(si) -> bool:
@@ -103,8 +131,8 @@ def require_settled_counter_order(doc, method: str | None = None) -> None:
 	outstanding = flt(frappe.db.get_value("Sales Invoice", link, "outstanding_amount"))
 	if not _is_paid(outstanding):
 		frappe.throw(_(
-			"{0} still owes {1} — collect the balance on the order before handing "
-			"over the gun.").format(link, frappe.format_value(outstanding, {"fieldtype": "Currency"})))
+			"{0} still owes {1}. Collect the balance on the order before handing over the gun.").format(
+				link, frappe.format_value(outstanding, {"fieldtype": "Currency"})))
 
 
 def _ticket_target(si) -> tuple[str | None, list[dict], str | None]:
@@ -140,7 +168,7 @@ def open_pickup_invoice(sales_invoice: str) -> dict:
 	if existing:
 		return {"ok": True, "pos_invoice": existing, "already": True}
 	if block:
-		frappe.throw(block, title=_("Not Ready for Pickup"))
+		frappe.throw(block, title=_("Not ready for pickup"))
 	name = _open_ticket(si, pending, open_shift(si.company))
 	return {"ok": True, "pos_invoice": name, "already": False}
 
@@ -194,11 +222,20 @@ def _pin_zero(doc) -> None:
 		row.pricing_rules = None
 
 
+def ticket_order(doc) -> str:
+	"""The order this POS Invoice hands over at $0, "" when it is an ordinary ticket — or a
+	return of one, which mirrors whatever the ticket carried."""
+	if cint(getattr(doc, "is_return", 0) or 0):
+		return ""
+	for field in TICKET_LINKS:
+		order = (getattr(doc, field, None) or "").strip()
+		if order and (field == LINK_FIELD or frappe.db.has_column("POS Invoice", field)):
+			return order
+	return ""
+
+
 def _is_ticket(doc) -> bool:
-	"""A counter pickup ticket — not a return of one, which mirrors whatever the
-	ticket carried."""
-	return bool((getattr(doc, LINK_FIELD, None) or "").strip()) \
-		and not cint(getattr(doc, "is_return", 0) or 0)
+	return bool(ticket_order(doc))
 
 
 # Header money a ticket must not carry. Payments are zeroed row by row; core
@@ -229,7 +266,8 @@ def keep_ticket_free(doc, method: str | None = None) -> None:
 	"""
 	if not _is_ticket(doc):
 		return
-	_refuse_items_off_the_order(doc)
+	if (getattr(doc, LINK_FIELD, None) or "").strip():
+		_refuse_items_off_the_order(doc)   # gunbroker.pickup.check_ticket asks for its own
 	doc.ignore_pricing_rule = 1
 	_pin_zero(doc)
 	for p in doc.get("payments") or []:
@@ -257,8 +295,7 @@ def _refuse_items_off_the_order(doc) -> None:
 		sold_serials.update(serials)
 
 	rows = [r for r in doc.items if r.item_code]
-	refuse = _("{0} is not on order {1}. A pickup ticket hands over what the order "
-		"sold; ring other items as a separate sale.")
+	refuse = _("{0} is not on order {1}. Ring other items as a separate sale.")
 	extra = sorted({r.item_code for r in rows if r.item_code not in sold_qty})
 	if extra:
 		frappe.throw(refuse.format(", ".join(extra), link), title=_("Not on the order"))
@@ -272,8 +309,8 @@ def _refuse_items_off_the_order(doc) -> None:
 	over = sorted(code for code, qty in rung.items() if qty > sold_qty[code] + 1e-9)
 	if over:
 		frappe.throw(_(
-			"{0}: more than order {1} sold. A pickup ticket hands over what the order "
-			"sold; ring other units as a separate sale.").format(", ".join(over), link),
+			"{0}: this is more than order {1} sold. Ring the extra units as a separate sale.").format(
+				", ".join(over), link),
 			title=_("Not on the order"))
 
 
@@ -286,8 +323,8 @@ def assert_ticket_free(doc, method: str | None = None) -> None:
 		"change_amount", "write_off_amount")]
 	if any(money) or any(flt(r.rate) for r in doc.items):
 		frappe.throw(_(
-			"Pickup ticket for {0} came out at {1} instead of 0 — the sale is "
-			"already on the order.").format(getattr(doc, LINK_FIELD), flt(doc.grand_total)))
+			"The pickup ticket for {0} comes to {1}, but it must be 0 because the sale is already on the "
+			"order.").format(ticket_order(doc), flt(doc.grand_total)))
 
 
 def _zero_payment_row(doc) -> None:
@@ -308,12 +345,22 @@ def _zero_payment_row(doc) -> None:
 def ticket_remarks(sales_invoice: str) -> str:
 	"""The ticket's remark, naming the order it hands over — rewritten when an
 	edit moves the ticket to a rebuilt invoice (manual_order._carry_arrived_goods)."""
-	return _("Counter pickup for order {0}. Paid on that order — do not "
-		"collect payment. Run the 4473 here and Complete Order to hand the "
-		"firearm over.").format(sales_invoice)
+	return _("Counter pickup for order {0}. It is paid on that order, so do not collect payment. Run the 4473 "
+		"here, then Complete Order to hand the firearm over.").format(sales_invoice)
 
 
 def _open_ticket(si, pending: list[dict], shift) -> str:
+	name = open_free_ticket(LINK_FIELD, si.name, company=si.company, customer=si.customer,
+		pending=pending, shift=shift, remarks=ticket_remarks(si.name))
+	si.add_comment("Comment", _(
+		"Counter pickup ticket {0} opened for serial {1}. Run the 4473 there, then Complete Order to "
+		"hand the firearm over.").format(
+		name, ", ".join(p["serial"] for p in pending)))
+	return name
+
+
+def open_free_ticket(link_field: str, order: str, *, company: str, customer: str,
+		pending: list[dict], shift, remarks: str) -> str:
 	"""Insert the $0 ticket and return its name, or raise having left NOTHING
 	behind: the arrival path swallows the raise (the receive is already
 	committed), so a half-made ticket would otherwise stay on the order —
@@ -321,21 +368,21 @@ def _open_ticket(si, pending: list[dict], shift) -> str:
 	deleted by hand. The savepoint makes the raise undo the insert."""
 	payload = {
 		"doctype": "POS Invoice",
-		"company": si.company,
+		"company": company,
 		"pos_profile": shift.pos_profile,
-		"customer": si.customer,
+		"customer": customer,
 		# NOT set_posting_time: the ticket opens when the gun ARRIVES and is
 		# rung when the customer collects it, days later. Left to ERPNext, the
 		# posting date refreshes to the day of the submit, so the stock issue
 		# and the consolidated invoice book on the day the gun actually left —
 		# the same day as its FastBound 4473 disposition.
-		LINK_FIELD: si.name,
+		link_field: order,
 		"items": _ticket_items(pending),
 		# Pinned empty and re-asserted (set_missing_values_keeping_taxes): the
 		# ticket must not pick the profile's tax template up and tax $0 into
 		# something else on a later POS-UI touch.
 		"taxes_and_charges": "",
-		"remarks": ticket_remarks(si.name),
+		"remarks": remarks,
 	}
 	payload.update(profile_defaults(shift.pos_profile))
 	doc = frappe.get_doc(payload)
@@ -352,10 +399,6 @@ def _open_ticket(si, pending: list[dict], shift) -> str:
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
-	si.add_comment("Comment", _(
-		"Counter pickup ticket {0} opened for serial {1} — run the 4473 there and "
-		"Complete Order to hand the firearm over.").format(
-		doc.name, ", ".join(p["serial"] for p in pending)))
 	return doc.name
 
 
@@ -396,7 +439,7 @@ def _clear_if_done(sales_invoice: str, pos_invoice: str) -> None:
 	if not res.get("ok") or res.get("already"):
 		return
 	notes = res.get("delivery_notes") or []
-	si.add_comment("Comment", _("Picked up — firearm handed over on {0}{1}.").format(
+	si.add_comment("Comment", _("Picked up. Firearm handed over on {0}{1}.").format(
 		pos_invoice, (", stock lines delivered on " + ", ".join(notes)) if notes else ""))
 
 
@@ -434,5 +477,5 @@ def reopen_counter_order_on_pos_cancel(doc, method: str | None = None) -> None:
 		update_modified=False)
 	si = frappe.get_doc("Sales Invoice", link)
 	si.add_comment("Comment", _(
-		"Pickup ticket {0} was cancelled — the order is back on the Pending Order "
-		"queue with its firearm still to be handed over.").format(doc.name))
+		"Pickup ticket {0} was cancelled. The order is back on Pending Order, and its firearm is still "
+		"to be handed over.").format(doc.name))

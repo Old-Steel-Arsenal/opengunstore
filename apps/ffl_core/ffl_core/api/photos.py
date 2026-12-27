@@ -21,7 +21,7 @@ import os
 import frappe
 from frappe import _
 
-from ffl_core.utils import set_file_privacy
+from ffl_core.utils import is_another_records_file, set_file_privacy
 
 ALLOWED_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 MAX_FILES_PER_CALL = 50
@@ -104,8 +104,12 @@ def _validated_public_url(file_url: str) -> str:
 			_("{0} is not a photo (allowed: {1}).").format(url, ", ".join(ALLOWED_EXTENSIONS)),
 			frappe.ValidationError,
 		)
-	if not frappe.db.exists("File", {"file_url": url}):
+	files = frappe.get_all("File", filters={"file_url": url}, pluck="name")
+	if not files:
 		frappe.throw(_("{0} is not a file on this site.").format(url), frappe.ValidationError)
+	if is_another_records_file(url) or not any(frappe.get_doc("File", f).has_permission("read") for f in files):
+		frappe.throw(_("{0} belongs to another record and stays private. Upload the photo here instead.").format(url),
+			frappe.PermissionError)
 	return set_file_privacy(url, private=False) or url
 
 
@@ -132,9 +136,11 @@ def add_gallery_images(doctype: str, name: str, file_urls) -> list[dict]:
 	    ``is_primary``, ``sort_order``, ``caption`` per row.
 
 	Notes:
-	    Files are made public. A URL already in the gallery is skipped. The
-	    first photo of an empty gallery becomes primary (validate hook); an
-	    existing featured photo is never displaced by an upload.
+	    Files are made public. A private file uploaded to another kind of record
+	    (a customer's ID scan), or one the user cannot read, is refused. A URL
+	    already in the gallery is skipped. The first photo of an empty gallery
+	    becomes primary (validate hook); an existing featured photo is never
+	    displaced by an upload.
 	"""
 	_check_perm(doctype, name)
 	urls = _as_list(file_urls)

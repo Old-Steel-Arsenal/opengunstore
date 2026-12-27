@@ -131,6 +131,24 @@ class SharedHelperExcludes(PickerLockdownFixtures):
 		self.assertNotIn(free, excluded)
 
 
+	def test_the_whole_stock_is_read_in_a_fixed_number_of_queries(self):
+		"""The transfer dialog asks about every firearm Item in stock, and a used gun has its own."""
+		from ffl_core.firearm import _pos_picker_excluded_serials, serialized_receipt_row
+		codes = [f"{ITEM}-{n}" for n in range(8)]
+		for code in codes:
+			frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "Firearm",
+				"stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1}).insert(ignore_permissions=True)
+		se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": self.company,
+			"items": [serialized_receipt_row(item_code=code, qty=1, warehouse=self.stores, basic_rate=COST,
+				serial=f"{code}-SN") for code in codes]})
+		se.flags.ignore_permissions = True
+		se.insert()
+		se.submit()
+		_pos_picker_excluded_serials(codes)   # caches warm
+		with self.assertQueryCount(14):
+			self.assertEqual(_pos_picker_excluded_serials(codes), set())
+
+
 class ThreePickersExcludeUnavailable(PickerLockdownFixtures):
 	"""All three POS pickers drop the held/consigned/consignment-wh
 	guns and keep the free one."""

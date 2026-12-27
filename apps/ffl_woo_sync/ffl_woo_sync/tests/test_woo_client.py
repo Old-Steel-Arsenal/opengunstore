@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce.client import (
 	WooCommerceClient,
 	WooCommerceConfig,
@@ -139,7 +140,7 @@ class TestWooCommerceConfigFromSettings(FrappeTestCase):
 		with patch("frappe.get_single", return_value=s):
 			with self.assertRaises(WooCommerceConfigError) as cm:
 				WooCommerceConfig.from_settings()
-		self.assertIn("HTTPS", str(cm.exception))
+		self.assertIn("https://", str(cm.exception))
 
 	def test_http_localhost_accepted(self):
 		"""http://localhost is allowed for local development."""
@@ -788,3 +789,84 @@ class TestDeadImagesDropped(FrappeTestCase):
 		with patch("requests.get") as get, self.assertRaises(WooCommerceError):
 			sync._without_dead_images("ITEM-X", {"images": [{"src": GOOD}]}, send)
 		get.assert_not_called()
+
+
+class TestAPhotoTheStoreCouldNotFetch(StoreCase):
+	"""A timeout, a 403 or a 503 says nothing about the photo: the product goes out without it
+	this time, and the Item keeps it."""
+
+	PHOTOS = [f"https://cdn.example.com/x/{i}.jpg" for i in range(6)]
+
+	def setUp(self):
+		super().setUp()
+		self.item = self.make_item("SCOPE", photos=self.PHOTOS, qty=1)
+		self.probed = []
+
+	def _refuse(self, *photos, reason):
+		"""The store cannot download these photos; a probe from here answers 503."""
+		def on_request(method, path, params, body):
+			for image in (body or {}).get("images") or []:
+				if image["src"] in photos:
+					return 400, {"code": "woocommerce_product_image_upload_error",
+						"message": f"Error getting remote image {image['src']}. Error: {reason}"}
+		self.store.on_request = on_request
+
+	def _probe(self, status=503):
+		def get(url, **kwargs):
+			self.probed.append(url)
+			return FakeImageResponse(status=status)
+		return patch("requests.get", get)
+
+	def _gallery(self):
+		return frappe.get_all("Item Image Gallery", filters={"parent": self.item, "parenttype": "Item"},
+			pluck="image", order_by="idx asc")
+
+	def _kept(self):
+		self.assertEqual(self._gallery(), self.PHOTOS)
+		self.assertEqual(frappe.db.get_value("Item", self.item, "image"), self.PHOTOS[0])
+
+	def test_the_item_keeps_a_photo_that_timed_out(self):
+		from ffl_woo_sync.woocommerce.client_api import push_item_now
+
+		self._refuse(self.PHOTOS[1], reason="cURL error 28: Operation timed out")
+		with self._probe():
+			self.assertTrue(push_item_now(self.item)["ok"])
+		self._kept()
+		(product,) = self.store.products.values()
+		self.assertEqual([i["src"] for i in product["images"]], self.PHOTOS[:1] + self.PHOTOS[2:])
+		self.assertIn(self.PHOTOS[1], frappe.db.get_value("Item", self.item, "woo_sync_error"))
+		# The next send carries it again.
+		self.store.on_request = None
+		push_item_now(self.item)
+		self.assertEqual(len(self.store.writes[-1][2]["images"]), 6)
+		self.assertEqual(frappe.db.get_value("Item", self.item, "woo_sync_error"), "")
+
+	def test_a_store_that_can_fetch_none_still_lists_the_product(self):
+		from ffl_woo_sync.woocommerce.client_api import push_item_now
+
+		self._refuse(*self.PHOTOS, reason="Forbidden")
+		with self._probe():
+			self.assertTrue(push_item_now(self.item)["ok"])
+		self._kept()
+		self.assertEqual([p["images"] for p in self.store.products.values()], [[]])
+
+	def test_an_update_leaves_the_stores_photos_alone(self):
+		from ffl_woo_sync.woocommerce.client_api import push_item_now
+
+		live = [{"id": i, "src": u} for i, u in enumerate(self.PHOTOS)]
+		pid = self.list_item(self.item, images=live)
+		self._refuse(self.PHOTOS[3], reason="Service Unavailable")
+		with self._probe():
+			self.assertTrue(push_item_now(self.item)["ok"])
+		self._kept()
+		self.assertNotIn("images", self.store.writes[-1][2])
+		self.assertEqual(self.store.products[pid]["images"], live)
+
+	def test_a_photo_the_probe_finds_dead_is_dropped_from_the_item(self):
+		from ffl_woo_sync.woocommerce.client_api import push_item_now
+
+		self._refuse(self.PHOTOS[1], reason="cURL error 28: Operation timed out")
+		with self._probe(status=404):
+			push_item_now(self.item)
+		self.assertEqual(self.probed, [self.PHOTOS[1]])
+		self.assertEqual(self._gallery(), self.PHOTOS[:1] + self.PHOTOS[2:])

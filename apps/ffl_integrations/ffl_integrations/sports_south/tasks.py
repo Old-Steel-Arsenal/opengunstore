@@ -38,6 +38,8 @@ def apply_credit(do_lines: list, credit: dict) -> list:
 		before = int(l.get("invoiced_qty") or 0)
 		after = max(0, before - qty)
 		l["invoiced_qty"] = after
+		# The credited units are neither charged nor coming (accounting.billed, receive_bridge.expected_qty).
+		l["ack_qty"] = min(int(l.get("ack_qty") or 0), after)
 		l["item_status"] = "CANCELLED" if after == 0 else "SHORT"
 		l["line_status"] = "Killed" if after == 0 else l.get("line_status") or "Shipped"
 		changes.append({"sku": l["sku"], "before": before, "after": after,
@@ -99,7 +101,7 @@ def poll_credits() -> dict:
 			"last_credits_poll_at": now_datetime()})
 	if unmatched:
 		notify_admins("Sports South credit memos with no matching order",
-			"\n".join(f"credit {c['credit_no']} PO {c.get('po')!r} {c.get('reason')} "
+			"\n".join(f"Credit {c['credit_no']}, PO {c.get('po') or '?'}: {c.get('reason')}, "
 				f"total {c.get('total')}" for c in unmatched),
 			dedup_key="ss_credits_unmatched")
 	return {"applied": applied, "unmatched": len(unmatched)}
@@ -120,15 +122,14 @@ def _apply_to_do(do_name: str, credit: dict) -> bool:
 	# lazy: a DO still in POLLABLE_STATES will have these lines re-read from
 	# GetDetail by the next poll; the comment + alert carry the credit. Upgrade
 	# path: feed credited qty into get_order_status so compute_do_updates sees it.
-	rows = [{"sku": l.sku, "invoiced_qty": l.invoiced_qty, "item_status": l.item_status,
-		"line_status": l.line_status} for l in do.lines]
+	fields = ("ack_qty", "invoiced_qty", "item_status", "line_status")
+	rows = [{"sku": l.sku, **{f: l.get(f) for f in fields}} for l in do.lines]
 	changes = apply_credit(rows, credit)
 	by_sku = {r["sku"]: r for r in rows}
 	for l in do.lines:
 		r = by_sku.get(l.sku)
 		if r:
-			l.invoiced_qty, l.item_status, l.line_status = (
-				r["invoiced_qty"], r["item_status"], r["line_status"])
+			l.update({f: r[f] for f in fields})
 	marks.add(mark)
 	do.notes_posted = ",".join(sorted(marks))
 	do.flags.ignore_validate_update_after_submit = True
@@ -139,7 +140,7 @@ def _apply_to_do(do_name: str, credit: dict) -> bool:
 	note = (f"Sports South credit memo {credit['credit_no']} ({credit.get('reason') or 'no reason'}) "
 		f"on invoice {credit.get('invoice_no')}, total {credit.get('total')}:\n{summary}")
 	do.add_comment("Comment", note.replace("\n", "<br>"))
-	notify_admins(f"Sports South credited {do_name} — refund / re-source needed",
-		note + "\n\nThe consumer's order needs a refund or a re-source for the credited units.",
+	notify_admins(f"Sports South credited {do_name}: refund or replacement needed",
+		note + "\n\nThe customer needs a refund or a replacement for the credited units.",
 		dedup_key=f"ss_credit_{credit['credit_no']}")
 	return True

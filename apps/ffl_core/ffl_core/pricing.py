@@ -179,7 +179,7 @@ def _sync_selling_item_price(item_code: str, price: float) -> None:
 	writes, no Item save. Shared with Receive Goods (``receive_goods._set_item_selling_price``)."""
 	if price <= 0:
 		return
-	from ffl_core.item_hooks import _default_selling_price_list
+	from ffl_core.item_hooks import _default_selling_price_list, selling_price_row
 
 	price_list = _default_selling_price_list()
 	if not price_list:
@@ -194,10 +194,9 @@ def _sync_selling_item_price(item_code: str, price: float) -> None:
 	from ffl_core.open_price import release
 
 	release(item_code)
-	existing = frappe.db.get_value(
-		"Item Price", {"item_code": item_code, "price_list": price_list, "selling": 1}, "name")
+	existing = selling_price_row(item_code, price_list)
 	if existing:
-		frappe.db.set_value("Item Price", existing, "price_list_rate", charge)
+		frappe.db.set_value("Item Price", existing.name, "price_list_rate", charge)
 	else:
 		frappe.get_doc({
 			"doctype": "Item Price", "item_code": item_code, "price_list": price_list,

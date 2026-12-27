@@ -49,7 +49,7 @@ Gun parts are not firearms: no serial, and no FFL at web checkout. New and used 
 | Sale prices | **Sale Price** on the Item, for every unit | **Sale Price** on each gun; the Item's is ignored |
 | At the register | The serial is picked for you | The cashier picks the gun; the line reprices |
 | Web store | One product for the model, stock = free guns | One product per gun, SKU `ITEM::SERIAL` |
-| GunBroker | Cannot be listed | Listed one gun at a time |
+| GunBroker | One fixed-price listing for the model | Listed one gun at a time |
 
 The register, the web store and GunBroker all read the price the same way, so they never disagree about what a gun costs.
 
@@ -70,10 +70,10 @@ A store may keep a model twice: a uniform-priced Item that is the web product, a
 For a per-gun price:
 
 1. Open the Item and go to its **Serial Numbers** tab.
-2. Click the gun's **Sell Price** cell.
+2. Click the gun's price under **Sell Price**.
 3. Type the price and confirm.
 
-You can also change **Sell Price** on the Serial No itself. For a uniform-priced item the cell reads `· uniform` and cannot be edited; change the Item's **Selling Price** on its **Pricing** tab instead.
+You can also change **Sell Price** on the Serial No itself. For a uniform-priced item the price cannot be clicked. Change the Item's **Selling Price** instead, under **Pricing** on its first tab.
 
 To run a sale, fill **Sale Price** (below the normal price), and optionally **Sale From** and **Sale To**. An empty Sale From starts now; an empty Sale To runs until you clear it. Leave **Sale Price** at 0 for no sale. The sale applies at the register and on the web store.
 
@@ -109,9 +109,9 @@ The **Channels** tab holds the publishing details: **Listing Status** (Draft, Li
 <figcaption>The Channels tab, with the web store section collapsed and GunBroker open below.</figcaption>
 </figure>
 
-The **Serial Numbers** tab lists every gun under the item. Click **Sell Price** to price a gun, **Service Needed** to clear the gunsmith flag, and **WooCommerce** to list or unlist that gun. The **✎ fix** link corrects a mistyped serial. **Show disposed / inactive** shows guns that have left.
+The **Serial Numbers** tab lists every gun under the item. Click a price to change it. **Flag** marks a gun for the gunsmith and **Done** clears it. **List**, **Relist** and **Delist** put one gun on the web store or take it off. **Correct** fixes a mistyped serial. **Show disposed / inactive** shows guns that have left.
 
-**Scan UPC / RSR** looks a UPC, distributor stock number or part number up in the distributor catalog. **Apply to Form** fills the item. On a saved item it fills only empty fields, so it never overwrites what you typed. On a brand-new item it shows as the **Lookup from RSR Catalog** banner.
+**Scan UPC / RSR**, in the **Actions** menu, looks a UPC, distributor stock number or part number up in the distributor catalog. **Apply to Form** fills the item. On a saved item it fills only empty fields, so it never overwrites what you typed. A brand-new item has the same scan box above the form.
 
 ## The Serial No form
 
@@ -128,7 +128,7 @@ The **Serial Numbers** tab lists every gun under the item. Click **Sell Price** 
 **Firearm Details** describe this one gun, as the bound book records it. A blank **Manufacturer**, **Model**, **Caliber** or **Firearm Type** uses the Item's. A blank **Importer** means no importer; it never falls back to the Item. **Condition** defaults to Very Good.
 
 !!! warning "Federal recordkeeping"
-    Change Manufacturer, Importer, Model or Caliber on a gun already in the bound book, and the system asks whether to push the change to FastBound. Answer yes. If you decline, you see "Saved locally — FastBound was not updated." and the two books disagree about what the gun is.
+    Change Manufacturer, Importer, Model or Caliber on a gun already in the bound book, and the system asks whether to push the change to FastBound. Answer yes. If you decline, you see "Saved here. FastBound was not updated." and the two books disagree about what the gun is.
 
 | Field | What it means |
 |---|---|
@@ -143,4 +143,4 @@ The **Serial Numbers** tab lists every gun under the item. Click **Sell Price** 
 
 A gun recorded with no serial, or with another gun's serial, gets a labeled record name, such as `NSN (FB 1234)`. Receipts and listings show its **Ledger Serial**, the bound book's.
 
-The buttons **Correct Serial**, **Correct Cost** and **Reassign Item** are on [Fix a mistake](corrections.md). **Sync with FastBound** compares this gun with the bound book; see [FastBound](../admin/fastbound.md).
+The **Actions** menu holds **Correct Serial**, **Correct Cost**, **Reassign Item** and **Sync with FastBound**. See [Fix a mistake](corrections.md).

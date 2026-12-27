@@ -8,11 +8,13 @@ webhook still holds the pre-completion values; its next full-doc save (e.g. addi
 Zelle split) writes those stale values back and silently reverts the order to
 Pending, blocking Complete Order at "Awaiting 4473".
 
-We treat the four as ONE group. Once the DB shows the group completed
-(``form_4473_status == "Completed"``), a Draft POS Invoice save may not alter any of
-them — they are restored from the DB before the row is written. The webhook itself
-writes via ``db.set_value`` (which never runs doc-event hooks) so it is unaffected,
-and a legitimate server-side reset (re-opening a 4473) opts out by setting
+We treat them, with the link and the start of the form, as ONE group. Once the DB shows
+the group completed (``form_4473_status == "Completed"``), a Draft POS Invoice save may
+not alter any of them — they are restored from the DB before the row is written. The
+same goes for a copy that says completed after a manager voided the form: loaded before
+the re-opening, it would put the voided form back. The webhook itself writes via
+``db.set_value`` (which never runs doc-event hooks) so it is unaffected, and a legitimate
+server-side reset (re-opening a 4473) opts out by setting
 ``doc.flags.ignore_webhook_4473_guard = True`` before it saves.
 
 Hooked on ``before_save`` of POS Invoice.
@@ -23,13 +25,15 @@ import re
 
 import frappe
 
-# Written together by the webhook (ffl_integrations.fastbound.webhook); protected
-# together here — a stale client can revert them only as a set, so we restore the set.
+# Written by the server only, never by a save (ffl_integrations.fastbound webhook, pos_4473 and
+# pos_4473_recovery) — a stale client can revert them only as a set, so we restore the set.
 WEBHOOK_OWNED_4473_FIELDS = (
 	"form_4473_status",
 	"nics_status",
 	"fastbound_disposition_id",
 	"fastbound_4473_pdf_url",
+	"fastbound_url",
+	"ffl_4473_started_at",
 )
 
 # fastbound_4473_pdf_url holds FastBound's apiDownloadUrl,
@@ -48,8 +52,8 @@ def form_4473_id(pdf_url: str | None) -> str | None:
 
 def protect_webhook_4473_fields(doc, method: str | None = None) -> None:
 	"""Restore the webhook-owned 4473 group from the DB on a Draft POS Invoice
-	save that would regress it. Surgical: only fires once the DB group is
-	Completed, and only rewrites fields whose incoming value differs."""
+	save that would regress it. Surgical: only fires when the group is Completed in the
+	DB, or on a copy older than a redo, and only rewrites fields whose value differs."""
 	if getattr(doc, "doctype", "") != "POS Invoice":
 		return
 	# Only Draft saves race the webhook. A submitted invoice's group is frozen and
@@ -64,21 +68,25 @@ def protect_webhook_4473_fields(doc, method: str | None = None) -> None:
 	if callable(is_new) and is_new():
 		return
 
-	db = frappe.db.get_value(
-		"POS Invoice", doc.name, WEBHOOK_OWNED_4473_FIELDS, as_dict=True)
+	# The start is a new column: a save during an upgrade must not name it.
+	fields = [f for f in WEBHOOK_OWNED_4473_FIELDS if frappe.db.has_column("POS Invoice", f)]
+	db = frappe.db.get_value("POS Invoice", doc.name, fields, as_dict=True)
 	if not db:
 		return
-	# The group is authoritative only once the webhook stamped it Completed; before
-	# that a Pending/empty draft saves normally (the common case — cheap early out).
-	if (db.get("form_4473_status") or "") != "Completed":
+	# A Pending/empty draft saves normally (the common case), unless its copy still says Completed after a
+	# manager voided that form.
+	if db.get("form_4473_status") != "Completed" and not (
+			getattr(doc, "form_4473_status", None) == "Completed"
+			# One form can cover several orders: the log lists them in one field.
+			and frappe.db.exists("Form 4473 Log", {"pos_invoice": ("like", f"%{doc.name}%"), "nics_status": "Cancelled"})):
 		return
 
 	# Force the group back to the DB truth. A fresh (post-webhook) client carries the
 	# same values → no-op; a stale (pre-webhook) client is corrected.
 	regressed = []
-	for field in WEBHOOK_OWNED_4473_FIELDS:
+	for field in fields:
 		db_val = db.get(field)
-		if (getattr(doc, field, None) or "") != (db_val or ""):
+		if str(getattr(doc, field, None) or "") != str(db_val or ""):
 			regressed.append(field)
 			setattr(doc, field, db_val)
 	if regressed:

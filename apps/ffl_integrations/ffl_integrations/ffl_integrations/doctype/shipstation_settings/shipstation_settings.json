@@ -29,12 +29,11 @@
   },
   {
    "fieldname": "section_status",
-   "fieldtype": "Section Break",
-   "label": "Connection"
+   "fieldtype": "Section Break"
   },
   {
    "default": "0",
-   "description": "Turns on the Pending Order page's Ship button; leave off until Test Connection passes.",
+   "description": "Leave off until Test Connection passes.",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enabled"
@@ -76,7 +75,7 @@
   },
   {
    "default": "16",
-   "description": "Fallback parcel weight (ounces) when an Item has no weight on file.",
+   "description": "For items with no weight on file.",
    "fieldname": "default_parcel_weight_oz",
    "fieldtype": "Float",
    "label": "Default Parcel Weight (oz)"
@@ -88,12 +87,11 @@
   },
   {
    "fieldname": "section_creds",
-   "fieldtype": "Section Break",
-   "label": "Advanced"
+   "fieldtype": "Section Break"
   },
   {
    "default": "https://api.shipstation.com/v2",
-   "description": "Leave blank unless pointing at a sandbox host.",
+   "description": "Leave blank except for testing.",
    "fieldname": "base_url_override",
    "fieldtype": "Data",
    "label": "Base URL Override"
@@ -111,7 +109,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-30 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "ShipStation Settings",

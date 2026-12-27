@@ -322,7 +322,7 @@ class TestReconcileRun(FrappeTestCase):
 		found, notify = self._run({ref: _payment("VOID")}, draft=True)
 		self.assertTrue(found[0]["draft"])
 		body = notify.call_args.args[1]
-		self.assertIn(f"DRAFT: {rec._DRAFT_ACTION}", body)
+		self.assertIn(f"Draft: {rec._DRAFT_ACTION}", body)
 		comments = frappe.get_all("Comment", filters={"reference_name": self.target,
 			"content": ("like", f"{rec.MARKER} {ref}%")}, pluck="content")
 		self.assertEqual(len(comments), 1)

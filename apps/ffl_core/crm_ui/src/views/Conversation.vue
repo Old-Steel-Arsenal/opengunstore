@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Avatar, Badge, Button, Dialog, Dropdown, TabButtons, Textarea, toast } from 'frappe-ui'
+import { Badge, Button, Dialog, Dropdown, TabButtons, Textarea, toast } from 'frappe-ui'
 import { app, attempt, boot, call, crm, me, prefs, refreshCounts } from '../api.js'
-import { addresses, money, timeLabel, waitingLabel } from '../format.js'
+import { addresses, money, timeLabel, waitingLabel, waitingLong } from '../format.js'
 import { usePolling } from '../poll.js'
 import CustomerCard from '../components/CustomerCard.vue'
 import Dialogs from '../components/Dialogs.vue'
@@ -103,14 +103,17 @@ const loadMatches = () => crm('matches_card', record).then((m) => { matches.valu
 const refreshCards = () => { loadSummary(); loadMatches() }
 const openOrder = () => dialogs.value.withCustomer(async () => { window.location.href = (await crm('open_deal_order', { deal: props.name })).route })
 const orderActions = computed(() => (!isDeal || !boot.pos_link || conv.value.sell || conv.value.finished || !conv.value.can_write ? [] : [
-  { label: 'Open order', icon: 'lucide-shopping-cart', onClick: openOrder },
-  { label: 'Hold guns', icon: 'lucide-lock', onClick: () => dialogs.value.hold() },
-  { label: 'Add want', icon: 'lucide-bookmark-plus', onClick: () => dialogs.value.addWant() },
+  { label: 'Open order', onClick: openOrder },
+  { label: 'Hold guns', onClick: () => dialogs.value.hold() },
+  { label: 'Add want', onClick: () => dialogs.value.addWant() },
 ]))
 
 // ---- a gun offered to the store
-const stages = [['new', 'New'], ['offered', 'Offered'], ['accepted', 'Accepted'], ['received', 'Received']]
-const stageAt = computed(() => stages.findIndex(([s]) => s === conv.value.sell.stage))
+const stages = ['new', 'offered', 'accepted', 'received']
+const stageAt = computed(() => stages.indexOf(conv.value.sell.stage))
+const buying = computed(() => boot.pos_link && conv.value.sell && conv.value.can_write && !conv.value.finished && stageAt.value < 3)
+// One black button: the next step on this record, or Reply where there is none, until a reply is being written.
+const step = (next) => (next && !composer.value?.writing ? 'solid' : 'subtle')
 const accepted = () => attempt(async () => { await crm('sell_offer_accepted', { deal: props.name }); await load() })
 const receive = () => dialogs.value.withCustomer(async () => {
   await crm('sell_gun_intake', { deal: props.name })
@@ -136,10 +139,10 @@ const saveMyNote = () => { if (note.value.trim() !== noteWas.trim()) attempt(asy
 const finish = (t) => attempt(async () => { await app('finish_task', { task: t.name }); await load() })
 
 const panelOpen = ref(false) // customer panel on narrow screens
-const moreActions = computed(() => [...orderActions.value, { label: 'Customer', icon: 'lucide-user', onClick: () => (panelOpen.value = true) }])
+const moreActions = computed(() => [...orderActions.value, { label: 'Customer', onClick: () => (panelOpen.value = true) }])
 load()
 refreshCards()
-const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
+const heading = 'mb-2 text-base-medium'
 </script>
 
 <template>
@@ -148,36 +151,29 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
 
   <div v-else class="flex h-full flex-col">
     <header class="flex flex-wrap items-center gap-2 border-b border-outline-gray-1 px-4 py-3 sm:px-6">
-      <Button variant="ghost" icon="lucide-arrow-left" aria-label="Back" @click="back" />
-      <div class="min-w-0 flex-1 basis-[calc(100%-3rem)] sm:basis-0">
-        <div class="truncate text-sm text-ink-gray-5">{{ conv.subject }}</div>
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="truncate text-2xl-semibold">{{ conv.title }}</h1>
-          <Badge v-if="conv.sell" label="Sell request" theme="violet" />
-          <Badge v-if="conv.finished || conv.done" :label="conv.done ? 'Closed' : conv.status" />
-          <Badge v-if="conv.waiting_since" :label="'Waiting ' + waitingLabel(conv.waiting_since)" theme="red" />
-        </div>
+      <Button variant="ghost" icon="lucide-arrow-left" tooltip="Back" @click="back" />
+      <div class="flex min-w-0 flex-1 basis-[calc(100%-3rem)] flex-wrap items-center gap-2 sm:basis-0">
+        <h1 class="min-w-0 break-words text-2xl-semibold">{{ conv.title }}</h1>
+        <Badge v-if="conv.finished || conv.done" :label="conv.done ? 'Closed' : conv.status" />
+        <Badge v-if="conv.waiting_since && !conv.category" :label="'Waiting ' + waitingLabel(conv.waiting_since)" :theme="waitingLong(conv.waiting_since) ? 'red' : 'gray'" />
       </div>
 
       <template v-if="isDeal">
         <Dropdown v-if="conv.can_write" :options="assignOptions" align="end">
-          <Button>
-            <template #prefix><Avatar v-if="conv.assignees.length" :label="names" size="xs" /></template>
-            <span class="block max-w-48 truncate">{{ names || 'Assign' }}</span>
-          </Button>
+          <Button :label="names ? 'Assigned: ' + names : 'Assign'" :title="names" class="max-w-60" icon-right="lucide-chevron-down" />
         </Dropdown>
-        <div class="hidden items-center gap-2 md:flex"><Button v-for="a in orderActions" :key="a.label" :label="a.label" :icon-left="a.icon" @click="a.onClick" /></div>
+        <div class="hidden items-center gap-2 md:flex"><Button v-for="a in orderActions" :key="a.label" :label="a.label" @click="a.onClick" /></div>
       </template>
       <template v-else-if="conv.can_write">
         <Dropdown :options="fileOptions" align="end"><Button :label="conv.category || 'Not a customer'" icon-right="lucide-chevron-down" /></Dropdown>
-        <Dropdown :options="convertOptions" align="end"><Button variant="solid" label="Make conversation" icon-right="lucide-chevron-down" /></Dropdown>
+        <Dropdown :options="convertOptions" align="end"><Button :variant="step(true)" label="Make conversation" icon-right="lucide-chevron-down" /></Dropdown>
       </template>
-      <div class="md:hidden"><Dropdown align="end" :options="moreActions"><Button icon="lucide-ellipsis" aria-label="More actions" /></Dropdown></div>
+      <div class="md:hidden"><Dropdown align="end" :options="moreActions"><Button icon="lucide-ellipsis" tooltip="More actions" /></Dropdown></div>
       <template v-if="isDeal && conv.can_write">
-        <Button v-if="conv.done" variant="solid" label="Reopen" @click="reopen().then(load)" />
-        <Button v-else-if="!conv.finished" variant="solid" label="Close" @click="close" />
+        <Button v-if="conv.done" label="Reopen" @click="reopen().then(load)" />
+        <Button v-else-if="!conv.finished" label="Close" @click="close" />
       </template>
-      <Button variant="ghost" icon="lucide-panel-right" aria-label="Customer panel" class="hidden md:inline-flex xl:hidden" @click="panelOpen = !panelOpen" />
+      <Button variant="ghost" icon="lucide-panel-right" tooltip="Customer panel" class="hidden md:inline-flex xl:hidden" @click="panelOpen = !panelOpen" />
     </header>
 
     <div class="flex min-h-0 flex-1">
@@ -185,20 +181,19 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
         <div class="border-b border-outline-gray-1 px-4 py-2 sm:px-6"><TabButtons v-model="tab" :options="tabs" /></div>
 
         <div v-if="conv.sell && tab === 'emails'" class="flex flex-wrap items-center gap-3 border-b border-outline-gray-1 px-4 py-3 text-base sm:px-6">
-          <div class="w-full min-w-0">
-            <div class="text-base-medium">{{ conv.sell.gun || 'Gun offered' }}<span v-if="conv.sell.offer"> · {{ money(conv.sell.offer) }}</span></div>
-            <div class="text-sm text-ink-gray-6">{{ conv.sell.details.map((d) => `${d.label}: ${d.value}`).join(' · ') }}</div>
+          <div class="min-w-0 flex-1 basis-80">
+            <div class="flex flex-wrap items-center gap-2 text-base-medium">{{ conv.sell.gun || 'Gun offered' }}<span v-if="conv.sell.offer">{{ money(conv.sell.offer) }}</span><Badge class="capitalize" :label="conv.sell.stage" /></div>
+            <div class="mt-1 text-sm text-ink-gray-6"><span v-for="d in conv.sell.details" :key="d.label" class="mr-3 inline-block"><span class="text-ink-gray-5">{{ d.label }}: </span>{{ d.value }}</span></div>
             <div v-if="conv.sell.photos.length" class="mt-2 flex gap-2 overflow-x-auto">
               <a v-for="(p, i) in conv.sell.photos" :key="p.url" :href="p.url" target="_blank" rel="noopener noreferrer" class="shrink-0">
                 <img v-if="p.copied" :src="p.url" :alt="`Photo ${i + 1}`" class="size-16 rounded-5 object-cover" /><span v-else class="underline">Photo {{ i + 1 }}</span>
               </a>
             </div>
           </div>
-          <div class="mr-auto flex items-center gap-1 text-sm"><span v-for="([, label], i) in stages" :key="label" :class="['rounded-full px-2 py-0.5', stageAt >= i ? 'bg-surface-violet-2 text-ink-violet-7' : 'text-ink-gray-4']">{{ label }}</span></div>
-          <template v-if="boot.pos_link && conv.can_write && !conv.finished">
-            <Button v-if="stageAt < 2" :variant="stageAt ? 'subtle' : 'solid'" :label="stageAt ? 'Change offer' : 'Make offer'" @click="dialogs.makeOffer(conv.sell.offer)" />
-            <Button v-if="stageAt === 1" variant="solid" label="Seller accepted" @click="accepted" />
-            <Button v-if="stageAt < 3" :variant="stageAt === 2 ? 'solid' : 'subtle'" label="Receive gun" @click="receive" />
+          <template v-if="buying">
+            <Button v-if="stageAt < 2" :variant="step(!stageAt)" :label="stageAt ? 'Change offer' : 'Make offer'" @click="dialogs.makeOffer(conv.sell.offer)" />
+            <Button v-if="stageAt === 1" :variant="step(true)" label="Seller accepted" @click="accepted" />
+            <Button :variant="step(stageAt === 2)" label="Receive gun" @click="receive" />
           </template>
         </div>
 
@@ -218,7 +213,7 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
             </div>
             <div v-if="!conv.notes.length" class="py-10 text-center text-ink-gray-5">No notes</div>
             <div v-for="n in conv.notes" :key="n.name" class="rounded-6 border border-outline-gray-1 p-3">
-              <div class="mb-1 flex items-center gap-2 text-sm text-ink-gray-5"><Avatar :label="n.by" size="xs" />{{ n.by }} · {{ timeLabel(n.at) }}<span v-if="n.pinned" class="lucide-pin size-3.5" aria-label="Pinned"></span></div>
+              <div class="mb-1 flex items-center gap-2 text-sm text-ink-gray-5"><span class="text-ink-gray-8">{{ n.by }}</span>{{ timeLabel(n.at) }}<span v-if="n.pinned">Pinned</span></div>
               <div class="whitespace-pre-line break-words text-p-base">{{ n.text }}</div>
             </div>
           </div>
@@ -228,25 +223,24 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
           <div v-if="!conv.files.length" class="py-10 text-center text-ink-gray-5">No files</div>
         </div>
 
-        <EmailComposer v-if="conv.can_write" v-show="tab === 'emails'" ref="composer" :conversation="conv" @sent="sent" />
+        <EmailComposer v-if="conv.can_write" v-show="tab === 'emails'" ref="composer" :conversation="conv" :primary="isDeal && !buying" @sent="sent" />
       </section>
 
       <div v-if="panelOpen" class="fixed inset-0 z-30 bg-black/30 xl:hidden" @click="panelOpen = false"></div>
       <aside :class="['w-80 max-w-full shrink-0 flex-col gap-6 overflow-y-auto border-l border-outline-gray-1 bg-surface-base p-5', panelOpen ? 'fixed inset-y-0 right-0 z-30 flex shadow-xl xl:static xl:shadow-none' : 'hidden xl:flex']" aria-label="Customer">
         <div class="flex items-start gap-3">
-          <Avatar :label="conv.person" size="lg" />
           <div class="min-w-0 flex-1">
-            <component :is="conv.contact ? 'router-link' : 'div'" :to="conv.contact ? '/customers/' + encodeURIComponent(conv.contact) : undefined" class="break-words text-lg-medium">{{ conv.person }}</component>
+            <component :is="conv.contact ? 'router-link' : 'div'" :to="conv.contact ? '/customers/' + encodeURIComponent(conv.contact) : undefined" :class="['break-words text-lg-medium', conv.contact && 'hover:underline']">{{ conv.person }}</component>
             <div class="break-all text-sm text-ink-gray-6">{{ conv.email }}</div>
             <a v-if="conv.phone" :href="'tel:' + conv.phone" class="text-sm text-ink-gray-6">{{ conv.phone }}</a>
           </div>
-          <Button variant="ghost" icon="lucide-x" aria-label="Close panel" class="xl:hidden" @click="panelOpen = false" />
+          <Button variant="ghost" icon="lucide-x" tooltip="Close" class="xl:hidden" @click="panelOpen = false" />
         </div>
 
         <section v-if="conv.tasks.length">
           <h2 :class="heading">Tasks</h2>
           <div v-for="t in conv.tasks" :key="t.name" class="flex items-start gap-2 py-1 text-base">
-            <div class="min-w-0 flex-1">{{ t.title }}<div class="text-sm text-ink-gray-5">{{ [t.due && timeLabel(t.due), t.assigned_to].filter(Boolean).join(' · ') }}</div></div>
+            <div class="min-w-0 flex-1">{{ t.title }}<div class="text-sm text-ink-gray-5">{{ [t.due && timeLabel(t.due), t.assigned_to].filter(Boolean).join(', ') }}</div></div>
             <Button size="sm" label="Done" @click="finish(t)" />
           </div>
         </section>
@@ -256,13 +250,13 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
         <section v-if="matches.length">
           <h2 :class="heading">Matches</h2>
           <div v-for="m in matches" :key="m.item" class="flex items-start justify-between gap-3 py-1.5 text-base"><span class="min-w-0">{{ m.name }}</span><span class="shrink-0 text-base-medium">{{ m.price }}</span></div>
-          <Button v-if="guns.length && orderActions.length" size="sm" class="mt-2" label="Hold" icon-left="lucide-lock" @click="dialogs.hold(guns[0].serial)" />
+          <Button v-if="guns.length && orderActions.length" size="sm" class="mt-2" label="Hold" @click="dialogs.hold(guns[0].serial)" />
         </section>
 
         <section v-if="summary">
           <h2 :class="heading">Store</h2>
           <CustomerCard v-if="summary.customer" :card="summary" />
-          <Button v-else-if="conv.can_write" size="sm" :label="summary.matches.length ? 'Link customer' : 'Create customer'" icon-left="lucide-user-plus" @click="dialogs.withCustomer(refreshCards, 'Who is this?')" />
+          <Button v-else-if="conv.can_write" size="sm" :label="summary.matches.length ? 'Link customer' : 'Create customer'" @click="dialogs.withCustomer(refreshCards, 'Who is this?')" />
         </section>
 
         <section>
@@ -273,7 +267,7 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
     </div>
 
     <Dialogs v-if="isDeal" ref="dialogs" :deal="name" @changed="refreshCards" @offered="offered" />
-    <Dialog :open="!!deleting" title="Delete scheduled email?" size="sm" @update:open="(v) => { if (!v) deleting = null }">
+    <Dialog :open="!!deleting" title="Delete scheduled email?" :message="deleting && `${deleting.subject}, to ${addresses(deleting.to).join(', ')}, ${timeLabel(deleting.at)}`" size="sm" @update:open="(v) => { if (!v) deleting = null }">
       <template #actions><div class="flex justify-end gap-2"><Button label="Cancel" @click="deleting = null" /><Button variant="solid" theme="red" label="Delete" @click="deleteScheduled" /></div></template>
     </Dialog>
   </div>

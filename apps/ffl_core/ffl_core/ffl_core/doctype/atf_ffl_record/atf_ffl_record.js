@@ -1,10 +1,5 @@
-// ATF FFL Record form — one-click party creation.
-//
-// The natural B2B onboarding path: find (or live-lookup) the dealer in the
-// directory, then create the Customer/Supplier straight from the record with
-// is_ffl_dealer + the formal atf_ffl_record link set; the validate sync
-// fills the license fields. Idempotent server-side — an existing party
-// carrying this FFL number is opened instead of duplicated.
+// ATF FFL Record form: make the dealer a Customer or a Supplier with this license. One that has this FFL
+// number already is opened instead.
 
 frappe.ui.form.on('ATF FFL Record', {
 	refresh(frm) {
@@ -27,7 +22,7 @@ function createParty(frm, partyType) {
 			frappe.show_alert({
 				message: r.message.created
 					? __('{0} {1} created.', [__(partyType), r.message.name])
-					: __('{0} {1} already carries this FFL — opening it.',
+					: __('Opened {0} {1}, which already has this FFL.',
 						[__(partyType), r.message.name]),
 				indicator: r.message.created ? 'green' : 'orange',
 			}, 6);

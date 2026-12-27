@@ -34,10 +34,11 @@ from frappe.model import no_value_fields
 from frappe.utils import escape_html, get_datetime, now_datetime
 
 from ffl_core.compliance.ffl_number import normalize as normalize_ffl
+from ffl_core.customer_contact import fill_from
 from ffl_core.customer_name import refresh_customer_name_snapshots
 from ffl_core.feature_gate import customer_id_numbers_enabled
 from ffl_core.roles import CUSTOMER_MANAGER_ROLES
-from ffl_core.utils import set_file_privacy
+from ffl_core.utils import acting_as, set_file_privacy
 
 ACTIVE = "Active"
 BANNED = "Banned"
@@ -46,6 +47,11 @@ ALIAS_GB_ID = "GunBroker ID"
 # The Woo aggregate customer (ffl_woo_sync books email-less web orders to it);
 # ffl_woo_sync.woocommerce.revenue.WEB_CUSTOMER is this constant.
 WEB_STORE_CUSTOMER = "Web Store Customer"
+
+
+def is_banned(customer: str) -> bool:
+	"""Whether the store has banned them, a manager's 30-minute override or not (customer_flags.is_blocked)."""
+	return frappe.db.get_value("Customer", customer, "customer_status") == BANNED
 
 
 # ---------------------------------------------------------------- doc events
@@ -179,6 +185,8 @@ def privatize_id_attachments(doc, method=None) -> None:
 			continue
 		try:
 			private_url = set_file_privacy(url, private=True, verify_attached_field=True)
+		except frappe.QueryDeadlockError:
+			raise   # the database dropped the save too
 		except Exception:
 			frappe.log_error(title="customer_profile: ID attachment not made private",
 				message=frappe.get_traceback())
@@ -344,9 +352,11 @@ def merge_customer(source: str, target: str) -> dict:
 	"""Merge a duplicate customer into the one to keep; the duplicate is deleted.
 
 	The source's alerts and ID documents are copied onto the target (identical
-	rows skipped), a date of birth the target lacks is filled, a Banned source
-	makes the target Banned, and the source's own family link is carried when
-	the target has none. The source's email, the emails on its Contacts, its
+	rows skipped), a date of birth, gender, email, phone, primary contact and
+	primary address the target lacks are filled, a Banned source makes the target
+	Banned, and the source's own family link is carried when the target has none.
+	A tax exemption is only noted on the timeline: a manager decides it from the
+	certificate. The source's email, the emails on its Contacts, its
 	GunBroker user id and its own aliases are recorded on the target as aliases
 	(values the target already has are skipped), so a later Woo / GunBroker order
 	carrying one of them lands on the target instead of starting a duplicate.
@@ -355,8 +365,9 @@ def merge_customer(source: str, target: str) -> dict:
 	the target and deletes the source; open sales documents get the target's
 	display name. Refused for the Woo web-store aggregate and the walk-in customer,
 	when both are FFL dealers with different licence numbers, when only the source
-	is a dealer, when either is a register's default customer, or when the merge
-	would nest one family inside another.
+	is a dealer, when either is a register's default customer, when the merge
+	would nest one family inside another, or when both are on a live membership
+	of the same plan (:func:`refuse_membership_clash`).
 
 	Args:
 	    source: Customer to merge away (deleted).
@@ -388,7 +399,10 @@ def merge_customer(source: str, target: str) -> dict:
 	# The copied ID rows point at files still attached to the source; rename_doc moves
 	# them only after this save, whose ID-attachment check accepts the target's own files only.
 	update_attachments("Customer", source, target)
-	tgt.save()
+	# ERPNext's save also writes the primary Address and Contact, with the session user's rights: a Sales Manager
+	# has none on Address. Who may merge is checked above; the timeline note below names them.
+	with acting_as("Administrator"):
+		tgt.save()
 
 	# Model-level rename for ignore_permissions (same reason as
 	# manual_order.rename_customer: Sales Manager has no Customer write).
@@ -401,10 +415,10 @@ def merge_customer(source: str, target: str) -> dict:
 	if frappe.db.get_value("Customer", target, "customer_name") != kept_name:
 		frappe.db.set_value("Customer", target, "customer_name", kept_name)
 	refresh_customer_name_snapshots(target, kept_name)
+	fill_from(src, target)
 
-	summary = _("Merged customer {0} into this record by {1}: {2} alert(s) and {3} ID "
-		"document(s) copied, {4} email / GunBroker id alias(es) recorded; invoices, orders, "
-		"4473s and family members moved.").format(
+	summary = _("Merged customer {0} into this record by {1}. Copied or recorded: alerts {2}, ID documents {3}, "
+		"emails and GunBroker IDs {4}. Invoices, orders, 4473s and family members moved.").format(
 		escape_html(source), escape_html(frappe.session.user), alerts, ids, aliases)
 	frappe.get_doc("Customer", target).add_comment(
 		"Comment", " ".join([summary, *notes]))
@@ -431,8 +445,8 @@ def _refuse_merge(src, tgt) -> None:
 	system = _system_customer_names()
 	for doc in (src, tgt):
 		if doc.name in system or doc.get("customer_name") in system:
-			frappe.throw(_("{0} is a system customer (the web-store aggregate or the walk-in "
-				"customer) and cannot be merged.").format(escape_html(doc.name)),
+			frappe.throw(_("{0} is a system customer (web store or walk-in) and cannot be merged.").format(
+				escape_html(doc.name)),
 				title=_("System customer"))
 	if src.get("is_ffl_dealer") and tgt.get("is_ffl_dealer") and \
 			normalize_ffl(src.get("ffl_number")) != normalize_ffl(tgt.get("ffl_number")):
@@ -440,8 +454,8 @@ def _refuse_merge(src, tgt) -> None:
 			"merged.").format(s, t, escape_html(src.get("ffl_number") or "—"),
 			escape_html(tgt.get("ffl_number") or "—")), title=_("Different dealers"))
 	if src.get("is_ffl_dealer") and not tgt.get("is_ffl_dealer"):
-		frappe.throw(_("{0} is an FFL dealer and {1} is not. Merge {1} into {0} instead, "
-			"so the licence stays on file.").format(s, t), title=_("Dealer record"))
+		frappe.throw(_("{0} is an FFL dealer and {1} is not. Merge {1} into {0} instead, so the license stays on "
+			"file.").format(s, t), title=_("Dealer record"))
 	for name in (src.name, tgt.name):
 		if frappe.db.exists("POS Profile", {"customer": name}):
 			frappe.throw(_("{0} is a register's default customer and cannot be merged.")
@@ -456,8 +470,30 @@ def _refuse_merge(src, tgt) -> None:
 		frappe.throw(_("{1} is a family member of {0}. Clear {1}'s Family Of first.")
 			.format(s, t), title=_("One family level"))
 	if tgt.get("primary_customer") and has_family_members(src.name):
-		frappe.throw(_("{0} has family members and {1} belongs to another family: families "
-			"are one level deep.").format(s, t), title=_("One family level"))
+		frappe.throw(_("{0} has family members and {1} belongs to another family. A family has only one level.").format(
+			s, t), title=_("One family level"))
+	refuse_membership_clash(src, old=src.name, new=tgt.name, merge=True)
+
+
+def refuse_membership_clash(doc, method=None, old: str | None = None, new: str | None = None, merge: bool = False) -> None:
+	"""Customer before_rename (Desk's own Rename can merge too) and :func:`_refuse_merge`: a person is on
+	one live membership of a plan, as holder or member. With two, neither can be saved or renewed."""
+	if not merge:
+		return
+	from ffl_core.membership import DOCTYPE, LIVE, memberships_of
+
+	def plans(customer):
+		names = memberships_of(customer, LIVE)
+		return dict(frappe.get_all(DOCTYPE, filters={"name": ("in", names)}, fields=["plan", "name"], as_list=True)) if names else {}
+
+	first, second = plans(old), plans(new)
+	for plan in first.keys() & second.keys():
+		if first[plan] == second[plan]:
+			frappe.throw(_("{0} and {1} are both on {2} membership {3}. Remove one of them from its members, then merge.").format(
+				escape_html(old), escape_html(new), escape_html(plan), first[plan]), title=_("Already a member"))
+		frappe.throw(_("{0} and {1} each have a {2} membership: {3} and {4}. End one, or remove the person from its "
+			"members, then merge.").format(
+			escape_html(old), escape_html(new), escape_html(plan), first[plan], second[plan]), title=_("Already a member"))
 
 
 def _row_values(row) -> dict:
@@ -532,10 +568,13 @@ def _carry_profile(src, tgt) -> list[str]:
 	head = src.get("primary_customer")
 	if head and head != tgt.name and not tgt.get("primary_customer"):
 		if has_family_members(tgt.name):
-			notes.append(_("{0} was a family member of {1}; not carried over because this "
-				"customer has family members of their own.").format(
+			notes.append(_("{0} was a family member of {1}. That was not carried over, because this customer has "
+				"family members of their own.").format(
 				escape_html(src.name), escape_html(head)))
 		else:
 			tgt.primary_customer = head
 			tgt.relationship = src.get("relationship")
+	if src.get("is_tax_exempt") and not tgt.get("is_tax_exempt"):
+		notes.append(_("{0} was tax exempt and this customer is not. Check the certificate, then turn on Tax "
+			"Exempt here if it still applies.").format(escape_html(src.name)))
 	return notes

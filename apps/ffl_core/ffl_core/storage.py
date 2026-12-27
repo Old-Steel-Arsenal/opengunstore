@@ -303,7 +303,7 @@ def _add_qty(location: str, company: str, item_code: str, delta: float) -> float
 			# lock on it and add to what is there.
 			current = frappe.db.get_value(_QTY_DT, name, "qty", for_update=True)
 			return _add_qty(location, company, item_code, delta) if current is not None else \
-				frappe.throw(_("Could not update {0}, please try again.").format(location))
+				frappe.throw(_("{0} could not be updated. Try again.").format(location))
 		return flt(delta, _PRECISION)
 	new = flt(flt(current) + delta, _PRECISION)
 	if new < 0:
@@ -367,12 +367,12 @@ def _move_serial(reason, serial_no, to_location, voucher_type, voucher_no, vouch
 		if loc.kind == KIND_SLOTS:
 			from ffl_core.firearm import is_firearm_item
 			if not is_firearm_item(sn.item_code):
-				frappe.throw(_("{0} is a single-firearm slot, and {1} is not a firearm. "
-					"Use a display case, rack or safe instead.").format(loc.label, sn.name))
+				frappe.throw(_("{0} holds one firearm, and {1} is not a firearm. Use a display case, rack or safe "
+					"instead.").format(loc.label, sn.name))
 			other = gun_in_slot(to_location, lock=True, exclude=sn.name)
 			if other:
-				frappe.throw(_("{0} already holds {1}. A slot holds one firearm: pick a free slot, "
-					"or move {1} out first.").format(loc.label, other))
+				frappe.throw(_("{0} already holds {1}. Pick a free slot, or move {1} out first.").format(
+					loc.label, other))
 		company = loc.company
 	else:
 		company = sn.company
@@ -415,14 +415,14 @@ def _move_qty(reason, item_code, qty, from_location, to_location, voucher_type, 
 		if dest.disabled and reason != "return":
 			frappe.throw(_("{0} is disabled. Pick another location.").format(dest.label))
 		if dest.kind == KIND_SLOTS:
-			frappe.throw(_("{0} is a single-firearm slot, and {1} is not a firearm. "
-				"Use a display case, rack or safe instead.").format(dest.label, item_code))
+			frappe.throw(_("{0} holds one firearm, and {1} is not a firearm. Use a display case, rack or safe "
+				"instead.").format(dest.label, item_code))
 	if from_location:
 		have = qty_at(from_location, item_code, lock=True)
 		if have + 1e-9 < qty:
 			if not allow_short:
-				frappe.throw(_("{0} holds only {1} of {2}. Check the quantity, or pick the location "
-					"that really has it.").format(rows[from_location].label, flt(have), item_code))
+				frappe.throw(_("{0} holds only {1} of {2}. Check the quantity, or pick another location.").format(
+					rows[from_location].label, flt(have), item_code))
 			qty = have
 		if qty <= 0:
 			return None
@@ -545,13 +545,13 @@ def plan_placements(*, item_code: str, qty: float, serials: list[str] | None,
 					frappe.throw(_("{0} is disabled. Pick another location.").format(loc.label))
 				other = gun_in_slot(loc.name)
 				if other:
-					frappe.throw(_("{0} already holds {1}. A slot holds one firearm: pick a free "
-						"slot, or move {1} out first.").format(loc.label, other))
+					frappe.throw(_("{0} already holds {1}. Pick a free slot, or move {1} out first.").format(
+						loc.label, other))
 				taken = {p["location"] for p in plan}
 				slots = _next_free_slots(loc, len(rest), taken)
 				if len(slots) < len(rest):
-					frappe.throw(_("{0} has only {1} free slot(s) from {2} on, and {3} guns need a "
-						"place. Pick another starting slot, or split the line.").format(
+					frappe.throw(_("From {2} on, {0} has too few free slots ({1}) for {3} guns. Pick another "
+						"starting slot, or split the line.").format(
 						loc.zone, len(slots), loc.label, len(rest)))
 				plan += [{"serial": s, "location": slot} for s, slot in zip(rest, slots, strict=True)]
 		return plan
@@ -580,11 +580,11 @@ def validate_placements(placements: list[dict], company: str | None = None) -> N
 				used[loc.name] = p["serial"]
 				other = gun_in_slot(loc.name)
 				if other and other != p["serial"]:
-					frappe.throw(_("{0} already holds {1}. A slot holds one firearm: pick a free "
-						"slot, or move {1} out first.").format(loc.label, other))
+					frappe.throw(_("{0} already holds {1}. Pick a free slot, or move {1} out first.").format(
+						loc.label, other))
 		elif loc.kind == KIND_SLOTS:
-			frappe.throw(_("{0} is a single-firearm slot, and {1} is not a firearm. "
-				"Use a display case, rack or safe instead.").format(loc.label, p["item_code"]))
+			frappe.throw(_("{0} holds one firearm, and {1} is not a firearm. Use a display case, rack or safe "
+				"instead.").format(loc.label, p["item_code"]))
 
 
 def place_softly(make_placements) -> list[str]:
@@ -837,10 +837,11 @@ def on_stock_ledger_entry(doc, method: str | None = None) -> None:
 	"""Stock Ledger Entry on_submit / on_cancel: a serialized entry may have taken a
 	gun off the shelf. Cheap for everything else (no serial, no work).
 
-	A Stock Entry is left to :func:`stock_entry_posted`: a transfer between two of our own
-	warehouses posts its outgoing leg (warehouse emptied, status Delivered) BEFORE its
-	incoming one, and judging the gun in that gap would clear a location it keeps."""
-	if doc.get("voucher_type") == "Stock Entry":
+	A Stock Entry and a Stock Reconciliation are left to :func:`stock_entry_posted`: a transfer
+	between two of our own warehouses, or a new cost, posts its outgoing leg (warehouse emptied,
+	status Delivered) BEFORE its incoming one, and judging the gun in that gap would clear a
+	location it keeps."""
+	if doc.get("voucher_type") in ("Stock Entry", "Stock Reconciliation"):
 		return
 	serials = _serials_of(doc.get("serial_and_batch_bundle"), doc.get("serial_no"))
 	if serials:
@@ -848,12 +849,14 @@ def on_stock_ledger_entry(doc, method: str | None = None) -> None:
 
 
 def stock_entry_posted(doc, method: str | None = None) -> None:
-	"""Stock Entry on_submit / on_cancel, after ALL its ledger entries: release only the
-	guns that are really off our shelves now (a transfer between own warehouses keeps its
-	location, one into a consignment / custody warehouse or out of stock clears it)."""
+	"""Stock Entry / Stock Reconciliation on_submit / on_cancel, after ALL its ledger entries:
+	release only the guns that are really off our shelves now (a transfer between own warehouses
+	keeps its location, one into a consignment / custody warehouse or out of stock clears it)."""
 	serials: list[str] = []
 	for row in doc.get("items") or []:
 		serials += _serials_of(row.get("serial_and_batch_bundle"), row.get("serial_no"))
+		# What a reconciliation found on the shelf before it, the guns it removes included.
+		serials += _serials_of(row.get("current_serial_and_batch_bundle"), row.get("current_serial_no"))
 	if serials:
 		never_block(lambda: release_departed(sorted(set(serials))))
 
@@ -912,7 +915,7 @@ def set_zone_layout(zone_name: str, sides, numbering: str | None) -> dict:
 	if not zone:
 		frappe.throw(_("Zone {0} was not found.").format(zone_name))
 	if zone.kind != KIND_SLOTS:
-		frappe.throw(_("Only a Slots zone has sides; an Open zone is one location."))
+		frappe.throw(_("An Open zone is one location, so it has no sides."))
 	sides, numbering = _layout(sides, numbering)
 	frappe.db.set_value("Storage Zone", zone.name, {"slot_lines": sides, "numbering": numbering},
 		update_modified=True)
@@ -938,7 +941,7 @@ def create_zone(company: str, zone_name: str, kind: str, count: int,
 		frappe.throw(_("A zone needs between 1 and {0} positions.").format(MAX_POSITIONS_PER_CALL))
 	sides, numbering = _layout(sides, numbering)
 	if kind == KIND_OPEN and sides:
-		frappe.throw(_("Only a Slots zone has sides; an Open zone is one location."))
+		frappe.throw(_("An Open zone is one location, so it has no sides."))
 	abbr = frappe.get_cached_value("Company", company, "abbr")
 	if frappe.db.exists("Storage Zone", f"{abbr}-{zone_name}"):
 		frappe.throw(_("A zone called {0} already exists. Pick another name.").format(zone_name))
@@ -967,7 +970,7 @@ def add_positions(zone_name: str, count: int) -> dict:
 	if not zone:
 		frappe.throw(_("Zone {0} was not found.").format(zone_name))
 	if zone.kind == KIND_OPEN:
-		frappe.throw(_("Open zones are one location — create another zone instead."))
+		frappe.throw(_("An Open zone is one location. Create another zone instead."))
 	if zone.disabled:
 		frappe.throw(_("{0} is disabled. Enable it before adding positions.").format(zone.zone_name))
 	last = cint(frappe.db.sql(
@@ -1029,7 +1032,7 @@ def _delete_empty_locations(names: list[str]) -> None:
 	if busy:
 		labels = frappe.get_all("Storage Location", filters={"name": ("in", busy)},
 			pluck="label", order_by="position asc")
-		frappe.throw(_("{0} still holds something. Move it out first, then delete.").format(
+		frappe.throw(_("Not empty: {0}. Move everything out first, then delete it.").format(
 			", ".join(labels[:5]) + (" …" if len(labels) > 5 else "")))
 	named = _named_elsewhere(names)
 	if named:
@@ -1056,12 +1059,12 @@ def remove_positions(zone_name: str, count: int) -> dict:
 	if not zone:
 		frappe.throw(_("Zone {0} was not found.").format(zone_name))
 	if zone.kind == KIND_OPEN:
-		frappe.throw(_("Open zones are one location — delete the zone instead."))
+		frappe.throw(_("An Open zone is one location. Delete the zone instead."))
 	names = frappe.get_all("Storage Location", filters={"zone": zone.name}, pluck="name",
 		order_by="position desc")
 	if not 1 <= count < len(names):
-		frappe.throw(_("{0} has {1} slots: remove between 1 and {2}. To remove them all, delete "
-			"the zone.").format(zone.zone_name, len(names), len(names) - 1))
+		frappe.throw(_("{0} has {1} slots. Remove between 1 and {2}, or delete the zone to remove them all.").format(
+			zone.zone_name, len(names), len(names) - 1))
 	_delete_empty_locations(names[:count])
 	left = len(names) - count
 	frappe.db.set_value("Storage Zone", zone.name, "slot_count", left, update_modified=True)
@@ -1105,7 +1108,7 @@ def set_disabled(zone: str | None, location: str | None, disabled: bool) -> dict
 	if disabled:
 		busy = [(n, c) for n, c in contents(names).items() if c["guns"] or c["qty"]]
 		if busy:
-			frappe.throw(_("{0} still holds something. Move it out first, then disable.").format(
+			frappe.throw(_("Not empty: {0}. Move everything out first, then disable it.").format(
 				frappe.db.get_value("Storage Location", busy[0][0], "label")))
 	if zone:
 		frappe.db.set_value("Storage Zone", zone, "disabled", disabled, update_modified=True)
@@ -1330,5 +1333,4 @@ def guard_serial_location(doc, method: str | None = None) -> None:
 		return
 	before = "" if doc.is_new() else (doc.get_doc_before_save() or frappe._dict()).get("storage_location")
 	if (doc.get("storage_location") or "") != (before or ""):
-		frappe.throw(_("A gun's storage location is changed from the Storage Locations page, not "
-			"on the Serial No itself."), title=_("Use Storage Locations"))
+		frappe.throw(_("Change a gun's storage location on the Storage Locations page."), title=_("Use Storage Locations"))

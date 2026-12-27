@@ -3,10 +3,7 @@
 // switch, install-on-this-site / uninstall (background jobs, polled), Release
 // notes, History. Upload: a zip or a public Git repository is linted
 // on the server, reviewed here, and installed — or, for an id already on the
-// server, upgraded in place — by the store's agent. Marketplace is a
-// placeholder.
-// Styles only use Frappe
-// tokens (prefix xt-) and live inside the page root so they leave with it.
+// server, upgraded in place — by the store's agent.
 
 // The two anchors of the self-hosting guide the page's messages point at (the server's own messages use
 // ffl_core.extensions.EXTENSIONS_DOC / ROLLBACK_DOC; test_extension_upgrade checks both anchors exist).
@@ -132,7 +129,7 @@ function xtPermissionDiff(report) {
 }
 
 // The update service's offer on an installed card (row.update from the server):
-// a pill, and an Update button only when this POS can run it and nothing is busy.
+// a badge, and an Update button only when this POS can run it and nothing is busy.
 function xtUpdateOffer(row, state) {
 	const up = row && row.update;
 	if (!up || state === 'available') return null;
@@ -185,18 +182,23 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		this.tab = 'installed';
 		this.upload = null;              // the last inspected zip (server report), while on the Upload tab
 		this.seenRequests = {};          // id → its restart request, while this page saw it pending (xtAgentFailure)
-		this.page.set_primary_action(__('Refresh'), () => this.refresh(), 'refresh');
+		this.page.set_secondary_action(__('Refresh'), () => this.refresh(), 'refresh');
 		this.page.add_menu_item(__('Registry (list view)'), () => frappe.set_route('List', 'POS Extension'));
 		this.page.add_menu_item(__("What's New in POS"), () => window.gunstore.showWhatsNew && window.gunstore.showWhatsNew());
 		this.$root = $(`
 			<div class="xt-wrap">
 				<style>${gunstore.ExtensionsPage.css()}</style>
-				<div class="xt-status"></div>
-				<div class="xt-tabs"></div>
+				<div class="xt-bar"><span class="xt-tabs"></span><span class="xt-status"></span><span class="xt-auto"></span></div>
 				<div class="xt-list"></div>
 				<div class="xt-upload" hidden></div>
 				<div class="xt-foot"></div>
 			</div>`).appendTo(this.page.main);
+		this.tabs = new frappe.ui.TabButtons({
+			label: __('Extensions'), value: this.tab,
+			options: [{ label: __('Installed'), value: 'installed' }, { label: __('Upload'), value: 'upload' }],
+			on_change: (tab) => this.showTab(tab),
+		});
+		this.tabs.$el.appendTo(this.$root.find('.xt-tabs'));
 	}
 
 	// --- data (read endpoints are GET-only on the server; xcall's third arg) --
@@ -204,18 +206,18 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		return frappe.xcall('ffl_core.api.extensions.list_extensions', {}, 'GET').then((data) => this.render(data));
 	}
 	refresh() {
-		this.page.btn_primary.prop('disabled', true);
+		this.page.btn_secondary.prop('disabled', true);
 		return frappe.xcall('ffl_core.api.extensions.refresh')
 			.then((data) => {
 				this.render(data);
 				const s = data.sync || {};
 				const n = (s.created || []).length + (s.updated || []).length + (s.removed || []).length + (s.reset || []).length;
-				frappe.show_alert({ message: n ? __('Registry updated ({0} changes)', [n]) : __('Registry is up to date'), indicator: 'green' });
+				frappe.show_alert({ message: n ? __('Extensions updated: {0}', [ffl.count(n, 'change', 'changes')]) : __('No changes'), indicator: 'green' });
 				if (data.updates && data.updates.error) {
-					frappe.show_alert({ message: __('Could not check for extension updates right now — try Refresh again later.'), indicator: 'orange' }, 8);
+					frappe.show_alert({ message: __('Could not check for updates. Try again later.'), indicator: 'orange' }, 8);
 				}
 			})
-			.finally(() => this.page.btn_primary.prop('disabled', false));
+			.finally(() => this.page.btn_secondary.prop('disabled', false));
 	}
 	render(data) {
 		this.data = data;
@@ -245,7 +247,7 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			this.stagingWatch = null;
 			const title = frappe.utils.escape_html(w.title || w.app_id);
 			frappe.msgprint({ title: w.mode === 'upgrade' ? __('{0} could not be upgraded', [title]) : __('{0} could not be installed', [title]),
-				message: `${__('Nothing on this POS was changed.')} ${frappe.utils.escape_html(f.message || '')} ${__('The details are in Error Log.')}`, indicator: 'red' });
+				message: `${__('Nothing on this POS was changed.')} ${frappe.utils.escape_html(f.message || '')} ${__('Ask your developer to check the Error Log.')}`, indicator: 'red' });
 		});
 	}
 	showTab(tab) {
@@ -278,23 +280,13 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	installedRows() { return this.data.extensions.filter((r) => r.installed_on_site); }
 	renderStatus() {
 		const d = this.data;
-		const e = frappe.utils.escape_html;
-		const parts = [__('Core version {0}', [`<span class="xt-mono">${e(d.core_version)}</span>`])];
-		parts.push(__('{0} installed on this site', [this.installedRows().length]));
+		const app = frappe.utils.escape_html((d.restart && d.restart.pending && d.restart.pending.app) || '');
+		const parts = [__('POS version {0}', [frappe.utils.escape_html(d.core_version)])];
 		const paused = d.extensions.filter(xtPaused).length;
-		if (paused) parts.push(`<span class="xt-bad">${__('{0} paused — not compatible with this core', [paused])}</span>`);
-		if (d.busy) parts.push(__('{0} job running', [d.busy]));
-		const rp = d.restart && d.restart.pending;
-		const banner = xtRestartBanner(rp, d.extensions);
-		if (banner) {
-			const text = banner === 'install' ? __('The POS is loading {0} — it keeps working meanwhile.', [e(rp.app)])
-				: banner === 'upgrade' ? __('The POS is loading the new version of {0} — it keeps working meanwhile.', [e(rp.app)])
-				: __('Upgrading {0}: the database is being updated — the POS keeps working meanwhile.', [e(rp.app)]);
-			parts.push(`<span class="xt-restart">${text}</span>`);
-		}
-		this.$root.find('.xt-status').html(
-			`<span class="xt-ni">i</span><div>${parts.join(' · ')} · <button type="button" class="btn-link xt-link xt-whatsnew">${__("What's New in POS")}</button></div>`);
-		this.$root.find('.xt-whatsnew').on('click', () => window.gunstore.showWhatsNew && window.gunstore.showWhatsNew());
+		if (paused) parts.push(`<span class="xt-warn">${__('{0} paused: not compatible with this POS version', [paused])}</span>`);
+		const banner = xtRestartBanner(d.restart && d.restart.pending, d.extensions);
+		if (banner) parts.push(banner === 'upgrading' ? __('Updating the database for {0}. The POS keeps working.', [app]) : __('Loading {0}. The POS keeps working.', [app]));
+		this.$root.find('.xt-status').html(parts.map((text) => `<div>${text}</div>`).join(''));
 	}
 	// No update source here: no update cards and no error, just this line (the shared
 	// "not set up" notice, ffl.capabilities). An older payload without the key says nothing.
@@ -305,29 +297,18 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			: `<div class="ffl-cap-notice">${__('Update service not configured')}</div>`);
 	}
 	renderTabs() {
-		const n = this.installedRows().length;
-		this.$root.find('.xt-tabs').html(`
-			<button type="button" class="xt-tab ${this.tab === 'installed' ? 'on' : ''}" data-tab="installed">${__('Installed')}<span class="xt-cnt">${n}</span></button>
-			<div class="xt-tab disabled" title="${__('Coming soon')}">${__('Marketplace')}</div>
-			<button type="button" class="xt-tab ${this.tab === 'upload' ? 'on' : ''}" data-tab="upload">${__('Upload')}</button>
-			${this.autoUpdateSwitch()}`);
-		this.$root.find('.xt-tab[data-tab]').on('click', (ev) => this.showTab(ev.currentTarget.dataset.tab));
-		this.$root.find('.xt-auto input').on('change', (ev) => this.setAutoUpdate(ev.target.checked));
-	}
-	autoUpdateSwitch() {
+		this.tabs.set_value(this.tab, { silent: true });
 		const sw = xtAutoUpdateSwitch(this.data);
-		if (!sw) return '';
-		return `<label class="xt-switch xt-auto ${sw.on ? 'on' : ''}">
-			<input type="checkbox" role="switch" aria-checked="${sw.on ? 'true' : 'false'}" ${sw.on ? 'checked' : ''}>
-			<span class="xt-knob" aria-hidden="true"></span><span class="xt-switch-text">${__('Auto-update')}</span></label>`;
+		this.$root.find('.xt-auto').html(sw ? this.switchHtml(__('Auto-update'), sw.on) : '')
+			.find('input').on('change', (ev) => this.setAutoUpdate(ev.target.checked));
+	}
+	switchHtml(text, on, attrs = '') {
+		return `<label class="xt-switch"><input type="checkbox" ${on ? 'checked' : ''} ${attrs}> ${text}</label>`;
 	}
 	renderList() {
 		const $list = this.$root.find('.xt-list').empty();
 		if (!this.data.extensions.length) {
-			$list.html(`<div class="xt-empty">
-				<div class="xt-empty-t">${__('No extensions on this POS yet')}</div>
-				<div class="xt-empty-d">${__('When your developer puts one on the server, press Refresh and it appears here.')}</div>
-			</div>`);
+			$list.html(`<div class="text-muted">${__('No extensions.')}</div>`);
 			return;
 		}
 		for (const row of this.data.extensions) $list.append(this.card(row));
@@ -338,12 +319,12 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	paused(row) {
 		return xtPaused(row);
 	}
-	// A busy card's pill and progress line (HTML-safe).
+	// A busy card's badge label and progress line (HTML-safe text).
 	busyCopy(row) {
 		const e = frappe.utils.escape_html;
 		const version = e(xtTargetVersion(row));      // not row.version: that is the installed one until the upgrade finishes
 		switch (xtBusyKind(row, this.data.restart && this.data.restart.pending)) {
-			case 'installing': return { pill: __('Installing…'), text: __('Installing on this site — about a minute. You can leave this page.') };
+			case 'installing': return { pill: __('Installing…'), text: __('This takes about a minute. You can leave this page.') };
 			// the Backup row under the line shows the message's path
 			case 'staged': return { pill: __('Loading…'), text: row.job_message ? this.sentence(xtSplitBackup(row.job_message).reason) : __('Waiting for the POS to load it.') };
 			case 'staged-upgrade': return { pill: __('Loading upgrade…'), text: version
@@ -352,40 +333,29 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			case 'upgrading': return { pill: __('Upgrading…'), text: version
 				? __('Updating the database for version {0}. You can leave this page.', [version])
 				: __('Updating the database. You can leave this page.') };
-			case 'uninstalling': return { pill: __('Uninstalling…'), text: __('Backing up, then removing from this site. You can leave this page.') };
+			case 'uninstalling': return { pill: __('Uninstalling…'), text: __('A backup is taken first. You can leave this page.') };
 			default: return { pill: `${e(row.job_state)}…`, text: e(row.job_message || '') };
 		}
 	}
 	pills(row, state, stuck) {
 		const e = frappe.utils.escape_html;
 		const p = [];
-		if (stuck) p.push(`<span class="xt-pill bad">${__('Did not finish')}</span>`);
-		else if (state === 'busy') p.push(`<span class="xt-pill busy">${this.busyCopy(row).pill}</span>`);
-		else if (state === 'available') p.push(`<span class="xt-pill off">${__('Not installed')}</span>`);
-		else if (state === 'incompatible') {
-			// The reason decides the pill: a core-range miss says which core; an
-			// unreadable manifest must not pretend to be a version problem.
-			const needsCore = /core/i.test(row.incompatible_reason || '');
-			p.push(`<span class="xt-pill bad">${needsCore ? __('Needs core {0}', [e(row.requires_core || '?')]) : __('Cannot be read')}</span>`);
-		}
-		else if (state === 'on') p.push(`<span class="xt-pill on">${__('Enabled')}</span>`);
-		else p.push(`<span class="xt-pill off">${__('Disabled')}</span>`);
-		if (row.job_state === 'Failed') p.push(`<span class="xt-pill bad">${__('Last job failed')}</span>`);
+		const add = (label, theme, title) => p.push(frappe.ui.badge.html({ label, theme, title }));
+		if (stuck) add(__('Did not finish'), 'red');
+		else if (state === 'busy') add(this.busyCopy(row).pill, 'blue');
+		else if (state === 'available') add(__('Not installed'));
+		else if (this.paused(row)) add(__('Paused'), 'red');
+		if (row.job_state === 'Failed') add(__('Last job failed'), 'red');
 		const offer = xtUpdateOffer(row, state);
-		if (offer) p.push(offer.compatible
-			? `<span class="xt-pill upd">${__('{0} available', [e(offer.version)])}</span>`
-			: `<span class="xt-pill bad" title="${e(row.update.reason || '')}">${__('{0} needs a newer POS', [e(offer.version)])}</span>`);
-		// Anything not proven to come from the image, the marketplace or our update service is sideloaded
-		// (the server sends the source normalized: api.extensions._rows).
-		if (!['baked', 'marketplace', 'update-service'].includes(row.source)) p.push(`<span class="xt-pill side">${__('Sideloaded')}</span>`);
-		if (row.license_required) p.push(`<span class="xt-pill paid">${__('Paid')}</span>`);
-		return p.join('');
+		if (offer && offer.compatible && !offer.button) p.push(`<span>${__('{0} available', [e(offer.version)])}</span>`);
+		if (offer && !offer.compatible) add(__('{0} needs a newer POS', [offer.version]), undefined, row.update.reason || '');
+		return p.join(' ');
 	}
 	// What a permission token means, in the store's words.
 	permLabel(perm) {
 		const [kind, rest] = perm.includes(':') ? perm.split(/:(.+)/) : [perm, ''];
 		const map = {
-			first_party: __('Built by the OpenGunstore maintainers — may act on the bound book, custody and settlement'),
+			first_party: __('Changes the bound book, gun custody and settlements'),
 			doc_events: __('Reacts when a {0} is saved', [rest]),
 			custom_fields: __('Adds its own fields to {0}', [rest]),
 			pos_ui: __('Adds buttons to the sale screen'),
@@ -395,32 +365,28 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			portal: __('Provides a website portal'),
 			files: __('Reads and writes files'),
 			compliance_read: __('Reads bound-book and 4473 records'),
-			public_endpoint: __('Has endpoints that work without signing in'),
-			woo_product_meta: __('Adds its own data to website products'),
+			public_endpoint: __('Can be reached without signing in'),
+			woo_product_meta: __('Adds its fields to website listings'),
 			customer_mail: __('Gets the text of customer mail'),
 			card_payments: __('Runs card payments and refunds'),
 		};
 		return map[kind] || perm;
 	}
-	// cls: 'hi' (red), 'new' (yellow: asked for by an upgrade), 'gone' (dropped by an upgrade) or ''.
-	permChip(perm, cls) {
+	// A list of permissions in words; the high-risk ones are marked. The raw name is the tooltip.
+	permList(perms) {
 		const e = frappe.utils.escape_html;
-		const note = { hi: __('High-risk permission'), new: __('New in this version'), gone: __('No longer asked for') }[cls];
-		return `<span class="xt-perm ${cls}" title="${e(perm)}${note ? ' · ' + note : ''}">${e(this.permLabel(perm))}</span>`;
+		return `<ul class="xt-perms">${perms.map(({ perm, hi }) => `<li title="${e(perm)}">${e(this.permLabel(perm))}${
+			hi ? ` ${frappe.ui.badge.html({ label: __('High risk'), theme: 'amber' })}` : ''}</li>`).join('')}</ul>`;
 	}
-	permChips(row) {
+	permsOf(row) {
 		const hi = new Set(row.high_risk || []);
-		return (row.permissions || []).map((perm) => this.permChip(perm, hi.has(perm) ? 'hi' : '')).join('');
+		return (row.permissions || []).map((perm) => ({ perm, hi: hi.has(perm) }));
 	}
-	// An upgrade's permissions: new ones red when high-risk, yellow otherwise.
 	permissionDiff(r) {
 		const d = xtPermissionDiff(r);
-		const chips = (list, cls) => list.map((p) => this.permChip(p.perm, p.hi ? 'hi' : cls)).join('');
-		return `<div class="xt-kv xt-permdiff">
-			<span class="k">${__('New permissions')}</span><span class="v xt-perms">${d.added.length ? chips(d.added, 'new') : __('None')}</span>
-			${d.kept.length ? `<span class="k">${__('Unchanged')}</span><span class="v xt-perms">${chips(d.kept, '')}</span>` : ''}
-			${d.removed.length ? `<span class="k">${__('No longer asked for')}</span><span class="v xt-perms">${d.removed.map((perm) => this.permChip(perm, 'gone')).join('')}</span>` : ''}
-		</div>`;
+		const line = (label, perms) => `<span class="k">${label}</span><span>${perms.length ? this.permList(perms) : __('None')}</span>`;
+		return `<div class="xt-kv">${line(__('New permissions'), d.added)}${d.kept.length ? line(__('Unchanged'), d.kept) : ''}${
+			d.removed.length ? line(__('No longer asked for'), d.removed.map((perm) => ({ perm }))) : ''}</div>`;
 	}
 	settingsLinks(row) {
 		const reg = window.gunstore.extensions;
@@ -428,45 +394,38 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	}
 	sourceLine(row) {
 		const e = frappe.utils.escape_html;
-		if (row.installed_at) {
-			return __('Installed {0}{1}', [frappe.datetime.prettyDate(row.installed_at), row.installed_by ? ` · ${e(row.installed_by)}` : '']);
-		}
-		if (row.source === 'baked') return __('Shipped with the POS image');
-		if (row.source === 'marketplace') return __('From the marketplace');
-		return __('Put on the server by hand');
+		// Anything not proven to come from the image, the marketplace or our update service is sideloaded
+		// (the server sends the source normalized: api.extensions._rows).
+		const from = { baked: __('Comes with the POS'), marketplace: __('From the marketplace'), 'update-service': '' }[row.source];
+		const when = !row.installed_at ? '' : row.installed_by
+			? __('Installed {0} by {1}', [frappe.datetime.prettyDate(row.installed_at), e(row.installed_by)])
+			: __('Installed {0}', [frappe.datetime.prettyDate(row.installed_at)]);
+		return [when, from === undefined ? __('Sideloaded') : from, row.license_required ? __('Paid') : ''].filter(Boolean).join(', ');
 	}
 	card(row) {
 		const e = frappe.utils.escape_html;
 		const state = this.stateOf(row);
 		const stuck = state === 'busy' ? xtAgentFailure(row, this.data.restart, this.data.busy_states, this.seenRequests[row.name]) : null;
-		const title = e(row.title || row.name);
-		const initial = (row.title || row.name).trim().charAt(0).toUpperCase();
 		const reason = e(row.incompatible_reason || __('not compatible'));
-		const compat = row.compatible
-			? `<span class="xt-ok">✓ ${__('works with this core')}</span>`
-			: this.paused(row)
-				? `<span class="xt-bad">✗ ${__('Paused: {0}.', [reason])} ${__('Nothing was removed; it turns back on by itself once it is compatible again.')}</span>`
-				: `<span class="xt-bad">✗ ${reason}. ${__('Nothing was removed.')}</span>`;
+		const compat = row.compatible ? '' : `<div class="xt-warn">${reason.charAt(0).toUpperCase()}${reason.slice(1)}.${
+			this.paused(row) ? ` ${__('It turns back on by itself once it is compatible.')}` : ''}</div>`;
 		const links = this.settingsLinks(row);
-		const publisher = row.publisher ? `${e(row.publisher)}${row.publisher_id ? ` (${e(row.publisher_id)})` : ''}` : __('Unknown publisher');
+		const perms = this.permsOf(row);
+		const progress = () => `<div role="status">${this.busyCopy(row).text}${this.backupRow(xtSplitBackup(row.job_message).backup)}</div>`;
 		const $card = $(`
 			<div class="xt-card ${state}" data-id="${e(row.name)}">
-				<div class="xt-icon" aria-hidden="true">${e(initial)}</div>
 				<div class="xt-body">
-					<div class="xt-head">
-						<span class="xt-name">${title}</span>
-						<span class="xt-ver">${e(row.version || '')}</span>
-						${this.pills(row, state, stuck)}
-					</div>
-					<div class="xt-pub">${publisher} · <span class="xt-mono">${e(row.name)}</span></div>
+					<div class="xt-head"><span class="xt-name">${e(row.title || row.name)}</span> <span>${e(row.version || '')}</span> ${this.pills(row, state, stuck)}</div>
 					${row.description ? `<div class="xt-desc">${e(row.description)}</div>` : ''}
-					${(row.permissions || []).length ? `<div class="xt-perms">${this.permChips(row)}</div>` : ''}
-					<div class="xt-meta">${compat}<span>${this.sourceLine(row)}</span>
+					<div class="xt-muted">${[e(row.publisher || __('Unknown publisher')), e(row.name), this.sourceLine(row)].filter(Boolean).join(', ')}</div>
+					${compat}
+					${stuck ? this.stuckNote(stuck) : state === 'busy' ? progress() : ''}
+					${row.job_state === 'Failed' ? this.failedNote(row) : ''}
+					<div class="xt-meta">
+						${perms.length ? `<details class="xt-fold"><summary>${__('Permissions')}</summary>${this.permList(perms)}</details>` : ''}
 						<button type="button" class="btn-link xt-link xt-notes">${__('Release notes')}</button>
 						<button type="button" class="btn-link xt-link xt-history">${__('History')}</button>
 					</div>
-					${stuck ? this.stuckNote(stuck) : state === 'busy' ? `<div class="xt-progress" role="status"><div class="xt-bar"><i></i></div><span>${this.busyCopy(row).text}</span>${this.backupRow(xtSplitBackup(row.job_message).backup)}</div>` : ''}
-					${row.job_state === 'Failed' ? this.failedNote(row) : ''}
 				</div>
 				<div class="xt-actions"></div>
 			</div>`);
@@ -480,34 +439,34 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	backupRow(path) {
 		if (!path) return '';
 		const e = frappe.utils.escape_html;
-		return `<div class="xt-backup"><span class="k">${__('Backup')}</span><code class="xt-mono">${e(path)}</code>`
-			+ `<button type="button" class="btn btn-default btn-xs xt-btn xt-copy" data-path="${e(path)}">${__('Copy')}</button></div>`;
+		return `<div class="xt-backup"><span>${__('Backup')}</span><code>${e(path)}</code>`
+			+ `<button type="button" class="btn btn-default btn-xs xt-copy" data-path="${e(path)}">${__('Copy')}</button></div>`;
 	}
 	failedNote(row) {
 		const e = frappe.utils.escape_html;
 		const { reason, backup, unchanged } = xtFailedNote(row.job_message);
 		if (unchanged) {
-			return `<div class="xt-failed" role="alert"><b>${__('The last job did not finish.')}</b> ${__('Nothing on this POS was changed.')}${reason ? ` — ${e(this.firstLine(reason))} —` : ''} ${__('You can try again, or ask your developer: the details are in Error Log.')}</div>`;
+			return `<div class="xt-bad" role="alert"><b>${__('The last job did not finish.')}</b> ${__('Nothing on this POS was changed.')} ${this.sentence(this.firstLine(reason))}${__('You can try again, or ask your developer to check the Error Log.')}</div>`;
 		}
 		// A failed upgrade may have changed this POS: the whole reason (a double failure's key
 		// sentence comes last) and, with a backup, the way back — never "nothing was changed".
 		// The sweep's "finish it" (its migrate got through) is the way on by itself:
 		// a restore would lose what was written since the backup.
 		const way = /\bAsk your developer to finish it\b/.test(reason) ? ''
-			: backup ? __('A backup was taken before it started — give this path to your developer to roll back ({0}).', [XT_ROLLBACK_DOC])
-				: __('You can try again, or ask your developer: the details are in Error Log.');
-		return `<div class="xt-failed" role="alert"><b>${__('The last job did not finish.')}</b> ${this.sentence(reason)}${way}${this.backupRow(backup)}</div>`;
+			: backup ? __('A backup was taken before it started: give this path to your developer to roll back ({0}).', [XT_ROLLBACK_DOC])
+				: __('You can try again, or ask your developer to check the Error Log.');
+		return `<div class="xt-bad" role="alert"><b>${__('The last job did not finish.')}</b> ${this.sentence(reason)}${way}${this.backupRow(backup)}</div>`;
 	}
 	// The agent gave up on this row's restart (xtAgentFailure): what it said, and the way on.
 	stuckNote(f) {
 		// The agent gave up after its migrate got through (ext-agent.sh: "migrate succeeded — …"): finished by hand,
 		// not restored — a restore would lose what was written since the backup.
 		const migrated = f.upgrade && /\bmigrate succeeded\b/.test(f.reason || '');
-		const way = !f.upgrade ? __('Ask your developer to check the ext-agent timer ({0}). Refresh unlocks this card after 30 minutes.', [XT_EXTENSIONS_DOC])
-			: migrated ? __('The database was updated — ask your developer to finish it ({0}).', [XT_ROLLBACK_DOC])
-			: f.backup ? __('A backup was taken before it started — give this path to your developer to roll back ({0}).', [XT_ROLLBACK_DOC])
+		const way = !f.upgrade ? __('Ask your developer to check the ext-agent timer ({0}). After 30 minutes, Refresh lets you try again.', [XT_EXTENSIONS_DOC])
+			: migrated ? __('The database was updated. Ask your developer to finish it ({0}).', [XT_ROLLBACK_DOC])
+			: f.backup ? __('A backup was taken before it started: give this path to your developer to roll back ({0}).', [XT_ROLLBACK_DOC])
 				: __('Ask your developer to roll it back ({0}).', [XT_ROLLBACK_DOC]);
-		return `<div class="xt-failed" role="alert"><b>${__('The store could not finish this.')}</b> ${this.sentence(f.reason)}${way}${this.backupRow(f.upgrade ? f.backup : '')}</div>`;
+		return `<div class="xt-bad" role="alert"><b>${__('The store could not finish this.')}</b> ${this.sentence(f.reason)}${way}${this.backupRow(f.upgrade ? f.backup : '')}</div>`;
 	}
 	sentence(text) {
 		const t = String(text || '').replace(/[\s.]+$/, '');
@@ -521,52 +480,36 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const e = frappe.utils.escape_html;
 		const $a = $card.find('.xt-actions');
 		if (state === 'available') {
-			const $btn = $(`<button type="button" class="btn btn-primary btn-sm xt-btn">${__('Install')}</button>`).appendTo($a);
+			const $btn = $(`<button type="button" class="btn btn-default btn-sm">${__('Install')}</button>`).appendTo($a);
 			if (!row.compatible) $btn.prop('disabled', true).attr('title', row.incompatible_reason || '');
 			$btn.on('click', () => this.install(row));
 			return;
 		}
 		if (state === 'busy') {
 			// a row the store could not finish says so once, in its pill and note: nothing is working on it
-			if (!stuck) $a.append(`<button type="button" class="btn btn-default btn-sm xt-btn" disabled>${__('Working…')}</button>`);
+			if (!stuck) $a.append(`<button type="button" class="btn btn-default btn-sm" disabled>${__('Working…')}</button>`);
 			return;
 		}
 		const locked = state === 'incompatible';
 		const on = !!row.effective;                   // what runs — a paused extension keeps enabled = 1
-		const paused = this.paused(row);
-		const label = on ? __('Turn {0} off', [row.title || row.name]) : __('Turn {0} on', [row.title || row.name]);
-		const why = row.incompatible_reason || __('not compatible');
-		// Desktop: a switch. ≤768px: the same action as a 44px text button.
-		const $switch = $(`
-			<label class="xt-switch ${on ? 'on' : ''} ${locked ? 'locked' : ''}" title="${locked ? e(paused ? __('Paused: {0}', [why]) : __('Locked: {0}', [why])) : ''}">
-				<input type="checkbox" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${e(label)}" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-				<span class="xt-knob" aria-hidden="true"></span><span class="xt-switch-text">${paused ? __('Paused') : on ? __('On') : __('Off')}</span>
-			</label>`).appendTo($a);
-		$switch.find('input').on('change', (ev) => this.toggle(row, ev.target.checked));
-		const $row = $('<div class="xt-btnrow"></div>').appendTo($a);
 		const offer = xtUpdateOffer(row, state);
 		if (offer && offer.button) {
-			$(`<button type="button" class="btn btn-primary btn-sm xt-btn xt-update">${__('Update to {0}', [e(offer.version)])}</button>`)
-				.appendTo($row).on('click', () => this.update(row));
+			$(`<button type="button" class="btn btn-default btn-sm xt-update">${__('Update to {0}', [e(offer.version)])}</button>`)
+				.appendTo($a).on('click', () => this.update(row));
 		}
-		const $mobileToggle = $(`<button type="button" class="btn btn-sm xt-btn xt-mobile-toggle ${on || locked ? 'btn-default' : 'btn-primary'}" ${locked ? 'disabled' : ''}>${paused ? __('Paused') : on ? __('Turn off') : __('Turn on')}</button>`).appendTo($row);
-		$mobileToggle.on('click', () => this.toggle(row, !on));
 		if (links.length) {
-			const $s = $(`<button type="button" class="btn btn-default btn-sm xt-btn" ${on ? '' : 'disabled'}>${__('Settings')}</button>`).appendTo($row);
-			$s.on('click', () => this.openSettings(links));
+			$(`<button type="button" class="btn btn-default btn-sm" ${on ? '' : 'disabled'}>${__('Settings')}</button>`)
+				.appendTo($a).on('click', () => this.openSettings(links));
 		}
+		$(this.switchHtml(__('On'), on, `aria-label="${e(__('{0} on', [row.title || row.name]))}" ${locked ? 'disabled' : ''}`)).appendTo($a)
+			.find('input').on('change', (ev) => this.toggle(row, ev.target.checked));
 		const $menu = $(`
 			<div class="dropdown xt-more">
-				<button type="button" class="btn btn-default btn-sm xt-btn" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" aria-label="${__('More actions for {0}', [e(row.title || row.name)])}">⋮</button>
+				<button type="button" class="btn btn-default btn-sm" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" title="${__('More')}" aria-label="${__('More actions for {0}', [e(row.title || row.name)])}">${frappe.utils.icon('ellipsis', 'sm')}</button>
 				<div class="dropdown-menu dropdown-menu-right">
-					<button type="button" class="dropdown-item xt-m-notes">${__('Release notes')}</button>
-					<button type="button" class="dropdown-item xt-m-history">${__('History')}</button>
-					<div class="dropdown-divider"></div>
-					<button type="button" class="dropdown-item xt-danger-text xt-m-uninstall">${__('Uninstall from this site…')}</button>
+					<button type="button" class="dropdown-item xt-bad xt-m-uninstall">${__('Uninstall from this site…')}</button>
 				</div>
-			</div>`).appendTo($row);
-		$menu.find('.xt-m-notes').on('click', () => this.releaseNotes(row));
-		$menu.find('.xt-m-history').on('click', () => frappe.set_route('Form', 'POS Extension', row.name));
+			</div>`).appendTo($a);
 		$menu.find('.xt-m-uninstall').on('click', () => this.uninstall(row));
 	}
 
@@ -575,19 +518,19 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	setAutoUpdate(on) {
 		const apply = () => frappe.xcall('ffl_core.api.extensions.set_auto_update', { enabled: on ? 1 : 0 })
 			.then(() => {
-				frappe.show_alert({ message: on ? __('Auto-update is on') : __('Auto-update is off'), indicator: on ? 'green' : 'orange' });
+				frappe.show_alert({ message: on ? __('Auto-update is on') : __('Auto-update is off'), indicator: 'green' });
 				return this.load();
 			})
 			.catch(() => this.load());
 		if (!on) return apply();
-		frappe.confirm(__('New versions of the installed extensions will be installed as soon as they are offered, with any new permissions they ask for. System Managers are told about each one.'),
-			apply, () => this.load());
+		frappe.confirm(__('Turn on auto-update? New versions install by themselves, with any new permissions they ask for.'),
+			apply, () => this.load(), __('Turn on'), __('Cancel'));
 	}
 	toggle(row, on) {
 		const title = frappe.utils.escape_html(row.title || row.name);
 		const apply = () => frappe.xcall('ffl_core.api.extensions.set_enabled', { extension: row.name, enabled: on ? 1 : 0 })
 			.then(() => {
-				frappe.show_alert({ message: on ? __('{0} is on', [title]) : __('{0} is off — its data is kept', [title]), indicator: on ? 'green' : 'orange' });
+				frappe.show_alert({ message: on ? __('{0} is on', [title]) : __('{0} is off. Its data is kept.', [title]), indicator: 'green' });
 				return this.load();
 			})
 			.catch(() => this.load());
@@ -597,8 +540,8 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			const d = new frappe.ui.Dialog({
 				title: __('Turn off {0}?', [title]),
 				fields: [{ fieldtype: 'HTML', options: `
-					<div>${__('Its buttons disappear from the POS and its automatic steps stop running.')} <b>${__('All of its data is kept.')}</b> ${__('Turn it back on any time.')}</div>
-					<div class="xt-notice warn"><span class="xt-ni">!</span><div>${frappe.utils.escape_html(notice)}</div></div>` }],
+					<p>${frappe.utils.escape_html(notice)}</p>
+					<p>${__('Its buttons disappear from the POS. Its data is kept.')}</p>` }],
 				primary_action_label: __('Turn off'),
 				primary_action: () => { d.hide(); apply(); },
 				secondary_action_label: __('Cancel'),
@@ -618,39 +561,36 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const title = frappe.utils.escape_html(row.title || row.name);
 		frappe.xcall('ffl_core.api.extensions.uninstall_preview', { extension: row.name }, 'GET').then((p) => {
 			const e = frappe.utils.escape_html;
-			const tables = (p.doctypes || []).map((t) => `<b>${e(t.name)}</b> (${t.rows} ${t.child ? __('child rows') : __('rows')})`).join(', ');
+			const tables = (p.doctypes || []).map((t) => `<b>${e(t.name)}</b> (${t.rows} ${__('rows')})`).join(', ');
 			if (p.blocked) {
 				// Records = history a backup file does not bring back by itself: the
 				// server refuses too (uninstall_from_site), this just says so first.
 				const d = new frappe.ui.Dialog({
 					title: __('{0} has records', [title]),
 					fields: [{ fieldtype: 'HTML', options: `
-						<div class="xt-notice warn"><span class="xt-ni">!</span><div>${__('{0} still holds {1} records on this site ({2}). Uninstalling would delete them, so it is not offered.', [title, p.records, tables])}</div></div>
-						<div class="xt-kv">
-							<span class="k">${__('Instead')}</span><span class="v">${__('Turn it off — its pages and automatic steps stop, and every record is kept.')}</span>
-						</div>` }],
-					primary_action_label: __('Close'),
-					primary_action: () => d.hide(),
+						<p>${__('Uninstalling would delete them: {0}.', [tables])}</p>
+						<p>${__('Turn {0} off instead. It stops, and its records are kept.', [title])}</p>` }],
+					secondary_action_label: __('Close'),
+					secondary_action: () => d.hide(),
 				});
 				d.$wrapper.addClass('xt-dialog');
 				d.show();
 				return;
 			}
 			const removed = [
-				tables ? __('{0} tables — {1}', [p.doctypes.length, tables]) : __('no tables of its own'),
-				p.custom_fields ? __('{0} fields it added to core records', [p.custom_fields]) : '',
-				(p.roles || []).length ? __('roles {0}', [p.roles.map(e).join(', ')]) : '',
-			].filter(Boolean).join('; ');
+				tables ? __('Tables: {0}', [tables]) : '',
+				p.custom_fields ? __('Fields it added to other records: {0}', [p.custom_fields]) : '',
+				(p.roles || []).length ? __('Roles: {0}', [p.roles.map(e).join(', ')]) : '',
+			].filter(Boolean).join('<br>');
 			const d = new frappe.ui.Dialog({
 				title: __('Uninstall {0}?', [title]),
 				fields: [
 					{ fieldtype: 'HTML', options: `
-						<div class="xt-notice info"><span class="xt-ni">i</span><div>${__('A database backup is taken first. It appears under Download Backups (search bar) and can be restored by your developer.')}</div></div>
 						<div class="xt-kv">
-							<span class="k">${__('Removed')}</span><span class="v">${removed}.</span>
-							<span class="k">${__('Kept')}</span><span class="v">${__('Every sale, invoice and gun record. Nothing of the core POS is touched. The code stays on the server until your developer removes it there.')}</span>
-							<span class="k">${__('Instead?')}</span><span class="v">${__('If you only want it out of the way, turn it off — that keeps its data.')}</span>
-						</div>` },
+							<span class="k">${__('Removed')}</span><span>${removed || __('Its buttons and pages')}</span>
+							<span class="k">${__('Kept')}</span><span>${__('Every sale, invoice and gun record')}</span>
+						</div>
+						<p>${__('A database backup is taken first. Your developer can restore it from Download Backups.')}</p>` },
 					{ fieldtype: 'Data', fieldname: 'confirm_id', label: __('Type {0} to confirm', [e(row.name)]) },
 				],
 				primary_action_label: __('Back up and uninstall'),
@@ -678,27 +618,23 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const $u = this.$root.find('.xt-upload').empty();
 		$u.html(`
 			<div class="xt-up-intro">
-				<div class="xt-notice info"><span class="xt-ni">i</span><div>${__('Upload the .zip your developer gave you or fetch it from a public Git repository; nothing is installed until you confirm.')}</div></div>
-				<label class="xt-drop" for="xt-file">
-					<input type="file" id="xt-file" accept=".zip,application/zip" hidden>
-					<span class="xt-drop-t">${__('Choose a .zip file')}</span>
-					<span class="xt-drop-d">${__('up to 50 MB')}</span>
-				</label>
+				<input type="file" id="xt-file" accept=".zip,application/zip" hidden>
+				<button type="button" class="btn btn-default btn-sm xt-choose">${__('Choose a .zip file')}</button>
 				<form class="xt-git" novalidate>
-					<div class="xt-git-t">${__('Or fetch it from a public Git repository')}</div>
+					<div class="xt-name">${__('Or fetch it from a public Git repository')}</div>
 					<div class="xt-git-row">
 						<div class="xt-field"><label for="xt-git-url">${__('Repository address')}</label>
 							<input type="url" id="xt-git-url" class="form-control" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" maxlength="300"></div>
 						<div class="xt-field"><label for="xt-git-ref">${__('Tag or branch')}</label>
 							<input type="text" id="xt-git-ref" class="form-control" placeholder="v1.2.0" autocomplete="off" spellcheck="false" maxlength="100"></div>
-						<button type="submit" class="btn btn-default btn-sm xt-btn xt-git-fetch">${__('Fetch')}</button>
+						<button type="submit" class="btn btn-default btn-sm xt-git-fetch">${__('Fetch')}</button>
 					</div>
-					<div class="xt-git-d">${__('https only, no password in the address; prefer a release tag over a branch.')}</div>
-					<div class="xt-failed xt-git-err" role="alert" hidden></div>
+					<div class="xt-bad xt-git-err" role="alert" hidden></div>
 				</form>
-				<div class="xt-up-busy" hidden><div class="xt-bar"><i></i></div><span></span></div>
+				<div class="xt-up-busy" role="status" hidden><span></span></div>
 			</div>
 			<div class="xt-review"></div>`);
+		$u.find('.xt-choose').on('click', () => $u.find('#xt-file').trigger('click'));
 		$u.find('#xt-file').on('change', (ev) => { const f = ev.target.files && ev.target.files[0]; if (f) this.inspectFile(f); ev.target.value = ''; });
 		$u.find('.xt-git').on('submit', (ev) => {
 			ev.preventDefault();
@@ -741,7 +677,7 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const $u = this.$root.find('.xt-upload');
 		const $err = $u.find('.xt-git-err').prop('hidden', true).text('');
 		if (!url || !ref) { $err.text(__('Enter the repository address and a tag or branch.')).prop('hidden', false); return; }
-		this.checking($u, __('Fetching from Git and checking the package — this can take up to a minute…'));
+		this.checking($u, __('Fetching and checking the package. This can take a minute…'));
 		return this.postForReview('ffl_core.api.extensions.inspect_git', JSON.stringify({ url, ref }), { 'Content-Type': 'application/json' })
 			.then((report) => { this.upload = report; this.renderReview(report); },
 				(msg) => $err.text(msg).prop('hidden', false))
@@ -754,45 +690,44 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const warns = (r.findings || []).filter((f) => f.level !== 'error');
 		const { mode, blocked } = xtReviewMode(r);
 		const up = r.upgrade;
-		const chips = this.permChips({ permissions: r.permissions, high_risk: r.high_risk });
-		const finding = (f) => `<li class="${f.level}"><span class="xt-mono">${e(f.rule)}</span> ${f.path ? `<span class="xt-mono">${e(f.path)}${f.line ? ':' + f.line : ''}</span> — ` : ''}${e(f.message)}</li>`;
+		const perms = this.permsOf(r);
 		const git = r.source && r.source.type === 'git' ? r.source : null;
 		const origin = git
-			? `<span class="xt-mono">${e(git.url)}@${e(git.ref)}</span> · ${__('commit {0}', [`<span class="xt-mono">${e(String(git.commit || '').slice(0, 7))}</span>`])}`
-			: `${e(r.filename || '')} · ${frappe.form.formatters.FileSize ? frappe.form.formatters.FileSize(r.size) : r.size + ' B'}`;
+			? `${e(git.url)}@${e(git.ref)}, ${__('commit {0}', [e(String(git.commit || '').slice(0, 7))])}` : e(r.filename || '');
+		const badge = (label, theme) => frappe.ui.badge.html({ label, theme });
 		$r.html(`
-			<div class="xt-card review">
-				<div class="xt-icon" aria-hidden="true">${e((r.title || r.app_id || '?').trim().charAt(0).toUpperCase())}</div>
+			<div class="xt-card">
 				<div class="xt-body">
-					<div class="xt-head"><span class="xt-name">${e(r.title || r.app_id || __('Unknown package'))}</span><span class="xt-ver">${up ? `${e(up.from)} → ${e(up.to)}` : e(r.version || '')}</span>
-						<span class="xt-pill ${r.ok ? 'on' : 'bad'}">${r.ok ? __('Checks passed') : __('{0} problems', [errors.length])}</span>
-						${up ? `<span class="xt-pill ${up.allowed ? 'upd' : 'bad'}">${up.allowed ? __('Upgrade') : __('Cannot upgrade')}</span>` : ''}
-						<span class="xt-pill side">${__('Unsigned')}</span></div>
-					<div class="xt-pub">${e(r.publisher || __('Unknown publisher'))}${r.publisher_id ? ` (${e(r.publisher_id)})` : ''} · <span class="xt-mono">${e(r.app_id || '')}</span> · ${origin}</div>
-					<div class="xt-notice warn"><span class="xt-ni">!</span><div><b>${__('You are installing code that nobody on the OpenGunstore team has reviewed.')}</b> ${__('Once installed it can read and change everything in this POS — sales, customers, the bound book. Only install packages from a developer you trust.')}</div></div>
-					${up ? this.permissionDiff(r) : chips ? `<div class="xt-perms">${chips}</div>` : ''}
-					${up && !up.allowed ? `<div class="xt-failed" role="alert">${__('This package cannot replace the version on this server: {0}', [e(up.reason || '')])}</div>` : ''}
-					${!up && r.on_bench ? `<div class="xt-failed" role="alert">${__('{0} is already on this server. Uninstall it first.', [e(r.app_id)])}</div>` : ''}
-					${errors.length ? `<div class="xt-findings"><b>${__('Fix these before it can be installed')}</b><ul>${errors.map(finding).join('')}</ul></div>` : ''}
-					${warns.length ? `<div class="xt-findings warn"><b>${__('Notes for the developer (not blocking)')}</b><ul>${warns.map(finding).join('')}</ul></div>` : ''}
+					<div class="xt-head"><span class="xt-name">${e(r.title || r.app_id || __('Unknown package'))}</span> <span>${up ? __('{0} to {1}', [e(up.from), e(up.to)]) : e(r.version || '')}</span>
+						${r.ok ? '' : badge(errors.length === 1 ? __('1 problem') : __('{0} problems', [errors.length]), 'red')} ${up && !up.allowed ? badge(__('Cannot upgrade'), 'red') : ''}</div>
+					<div class="xt-muted">${e(r.publisher || __('Unknown publisher'))}${r.publisher_id ? ` (${e(r.publisher_id)})` : ''}, ${e(r.app_id || '')}, ${origin}</div>
+					${up && !up.allowed ? `<div class="xt-bad" role="alert">${__('This package cannot replace the version on this server: {0}', [e(up.reason || '')])}</div>` : ''}
+					${!up && r.on_bench ? `<div class="xt-bad" role="alert">${__('{0} is already on this server. Uninstall it first.', [e(r.app_id)])}</div>` : ''}
+					${errors.length ? `<div class="xt-bad"><b>${__('Fix these before it can be installed')}</b>${this.findings(errors)}</div>` : ''}
+					${warns.length ? `<div><b>${__('Notes for the developer')}</b>${this.findings(warns)}</div>` : ''}
+					${up ? this.permissionDiff(r) : perms.length ? `<div class="xt-kv"><span class="k">${__('Permissions')}</span>${this.permList(perms)}</div>` : ''}
 					${up ? this.notesFold(up) : ''}
-					${blocked ? '' : `<div class="xt-kv">
+					${blocked ? '' : `<p class="xt-warn">${__('This package has not been reviewed. Once installed it can read and change everything in this POS, so install it only if you trust the developer.')}</p>
+					<div class="xt-kv">
 						<span class="k">${__('What happens')}</span><span class="v">${mode === 'upgrade'
-							? __('A database backup is taken, version {0} replaces {1} on the server, the POS loads it and the database is updated. The POS keeps working. Its data and its on/off switch are kept.', [e(up.to), e(up.from)])
-							: __('The code is copied to the server and loaded by the POS, then the extension is installed and turned on. You can turn it off or uninstall it from the Installed tab.')}</span>
+							? __('A database backup is taken, version {0} replaces {1} on the server and the database is updated. The POS keeps working, and the data stays.', [e(up.to), e(up.from)])
+							: __('It is installed and turned on. The POS keeps working.')}</span>
 					</div>`}
-					<div class="xt-confirm ${blocked ? 'blocked' : ''}">
-						<label for="xt-confirm-id">${__('Type {0} to confirm', [`<span class="xt-mono">${e(r.app_id || '')}</span>`])}</label>
+					<div class="xt-confirm">
+						<label for="xt-confirm-id">${__('Type {0} to confirm', [e(r.app_id || '')])}</label>
 						<input type="text" id="xt-confirm-id" class="form-control" autocomplete="off" ${blocked ? 'disabled' : ''}>
-						<button type="button" class="btn btn-primary btn-sm xt-btn xt-install-upload" disabled>${mode === 'upgrade' ? __('Upgrade to {0}', [e(up.to)]) : __('Install {0}', [e(r.title || r.app_id || '')])}</button>
+						<button type="button" class="btn btn-primary btn-sm xt-install-upload" disabled>${mode === 'upgrade' ? __('Upgrade to {0}', [e(up.to)]) : __('Install {0}', [e(r.title || r.app_id || '')])}</button>
 					</div>
 				</div>
 			</div>`);
-		$r.find('.xt-copy').on('click', (ev) => frappe.utils.copy_to_clipboard(ev.currentTarget.dataset.path, __('Backup path copied')));
 		const $btn = $r.find('.xt-install-upload');
 		const $in = $r.find('#xt-confirm-id');
 		$in.on('input', () => $btn.prop('disabled', blocked || $in.val().trim() !== r.app_id));
 		$btn.on('click', () => (mode === 'upgrade' ? this.confirmUpgrade(r, $in.val().trim()) : this.installUpload(r, $in.val().trim())));
+	}
+	findings(list) {
+		const e = frappe.utils.escape_html;
+		return `<ul>${list.map((f) => `<li>${f.path ? `${e(f.path)}${f.line ? ':' + f.line : ''}: ` : ''}${e(f.message)} (${e(f.rule)})</li>`).join('')}</ul>`;
 	}
 	// The release notes between the two versions, folded. The package is not
 	// installed yet: frappe.markdown's allow-list already drops script and event
@@ -800,10 +735,10 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	// the package names.
 	notesFold(up, { open = false } = {}) {
 		const e = frappe.utils.escape_html;
-		if (!up.release_notes) return `<div class="xt-pub">${__('No release notes for this version.')}</div>`;
+		if (!up.release_notes) return `<div class="xt-muted">${__('No release notes for this version.')}</div>`;
 		const doc = new DOMParser().parseFromString(window.gunstore.renderReleaseNotes([[up.to, up.release_notes]]), 'text/html');
 		doc.querySelectorAll('img').forEach((img) => img.remove());
-		return `<details class="xt-fold"${open ? ' open' : ''}><summary>${__('Release notes {0} → {1}', [e(up.from), e(up.to)])}</summary><div class="xt-fold-body">${doc.body.innerHTML}</div></details>`;
+		return `<details class="xt-fold"${open ? ' open' : ''}><summary>${__('Release notes, {0} to {1}', [e(up.from), e(up.to)])}</summary><div class="xt-fold-body">${doc.body.innerHTML}</div></details>`;
 	}
 	// Update: the server downloads the package from the update service and checks
 	// it; one confirm (what changes, when) and it upgrades. Two clicks.
@@ -818,9 +753,8 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			const { blocked } = xtReviewMode(r);
 			if (blocked || !r.upgrade) {
 				const errors = (r.findings || []).filter((f) => f.level === 'error');
-				const message = !r.upgrade ? e(__('{0} is not on this server any more; refresh the page.', [row.name]))
-					: !r.ok ? `${e(__('The package does not pass the checks:'))}<ul>${errors.map((f) =>
-						`<li><span class="xt-mono">${e(f.rule)}</span> ${f.path ? `<span class="xt-mono">${e(f.path)}</span> — ` : ''}${e(f.message)}</li>`).join('')}</ul>`
+				const message = !r.upgrade ? e(__('{0} is no longer on this server. Refresh the page.', [row.name]))
+					: !r.ok ? `${e(__('The package does not pass the checks:'))}${this.findings(errors)}`
 						: e(r.upgrade.reason || '');
 				frappe.msgprint({ title: __('Cannot update'), message, indicator: 'red' });
 				return this.load();
@@ -836,12 +770,10 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		const d = new frappe.ui.Dialog({
 			title: __('Upgrade {0} to {1}?', [e(r.title || r.app_id), e(up.to)]),
 			fields: [{ fieldtype: 'HTML', options: `
-				<div class="xt-notice warn"><span class="xt-ni">!</span><div><b>${__('The POS keeps working while it upgrades.')}</b> ${__('Pick a moment with no sale in progress — outside business hours is best.')}</div></div>
+				<p>${__('Do this when no sale is in progress, best outside business hours.')}</p>
 				<div class="xt-kv">
 					<span class="k">${__('First')}</span><span class="v">${__('A database backup is taken automatically.')}</span>
-					<span class="k">${__('Then')}</span><span class="v">${__('Version {0} replaces {1}, the store restarts and the database is updated.', [e(up.to), e(up.from)])}</span>
-					<span class="k">${__('Kept')}</span><span class="v">${__('All of its data, and whether it is turned on.')}</span>
-					<span class="k">${__('If it fails')}</span><span class="v">${__('The card shows the backup, and your developer can roll back.')}</span>
+					<span class="k">${__('Then')}</span><span class="v">${__('Version {0} replaces {1} and the database is updated. Its data is kept.', [e(up.to), e(up.from)])}</span>
 				</div>${extra}` }],
 			primary_action_label: __('Back up and upgrade'),
 			primary_action: () => { d.hide(); this.installUpload(r, confirmId, { keepUpload: !!opts.fromUpdate }); },
@@ -858,7 +790,7 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		return frappe.xcall('ffl_core.api.extensions.install_upload', { sha256: r.sha256, confirm_id: confirmId })
 			.then((res) => {
 				frappe.show_alert({ message: res && res.mode === 'upgrade'
-					? __('Upgrading {0} — the POS keeps working meanwhile.', [title])
+					? __('Upgrading {0}. The POS keeps working.', [title])
 					: __('Installing {0}.', [title]), indicator: 'blue' });
 				if (!keepUpload) {                             // an Update from a card leaves the Upload tab as it was
 					this.upload = null;
@@ -873,133 +805,55 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	openSettings(links) {
 		if (links.length === 1) return frappe.set_route('Form', links[0].doctype);
 		const d = new frappe.ui.Dialog({ title: __('Settings'), fields: [{ fieldtype: 'HTML', options: links.map((l) =>
-			`<a class="btn btn-default btn-sm xt-btn" style="margin:0 6px 6px 0" href="/app/${frappe.router.slug(l.doctype)}">${frappe.utils.escape_html(l.label || l.doctype)}</a>`).join('') }] });
+			`<a class="btn btn-default btn-sm" style="margin:0 6px 6px 0" href="/app/${frappe.router.slug(l.doctype)}">${frappe.utils.escape_html(l.label || l.doctype)}</a>`).join('') }] });
 		d.show();
 	}
 	releaseNotes(row) {
 		const title = frappe.utils.escape_html(row.title || row.name);
 		return frappe.xcall('ffl_core.api.extensions.release_notes', { extension: row.name }, 'GET').then((entries) => {
 			const html = window.gunstore.renderReleaseNotes(entries)
-				|| `<p>${__('This extension ships no release notes.')}</p>`;
-			frappe.msgprint({ title: __('{0} — release notes', [title]), message: html, wide: true });
+				|| `<p>${__('No release notes.')}</p>`;
+			frappe.msgprint({ title: __('{0} release notes', [title]), message: html, wide: true });
 		});
 	}
 
-	// --- styles (Frappe tokens only; verified against v16 at runtime) ---------
+	// --- styles -----------------------------------------------------------
 	static css() {
 		return `
-			.xt-wrap{max-width:1100px;margin:0 auto;padding:0 16px 40px}
-			.xt-mono{font-family:var(--font-family-monospace);font-size:12px}
-			.xt-link{padding:0;border:0;background:none;color:var(--text-muted);text-decoration:underline;font-size:inherit;cursor:pointer}
-			.xt-link:focus-visible{outline:2px solid var(--blue-500);outline-offset:2px}
-			.xt-status{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border:1px solid var(--bg-blue);background:var(--bg-blue);color:var(--text-on-blue);border-radius:8px;font-size:13px;margin-bottom:12px}
-			.xt-status .xt-link{color:var(--text-on-blue)}
-			.xt-ni{flex:none;width:18px;height:18px;border-radius:50%;background:var(--blue-500);color:var(--white);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
-			.xt-notice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:8px;font-size:13px;margin:10px 0}
-			.xt-notice.info{background:var(--bg-light-blue);border:1px solid var(--bg-blue);color:var(--text-color)}
-			.xt-notice.warn{background:var(--alert-bg-warning);border:1px solid var(--alert-bg-warning);color:var(--text-color)}
-			.xt-notice.warn .xt-ni{background:var(--yellow-700)}
-			.xt-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border-color);margin-bottom:12px;overflow-x:auto}
-			.xt-tab{padding:8px 12px;font-size:13px;font-weight:500;color:var(--text-muted);border-bottom:2px solid transparent;white-space:nowrap;cursor:default}
-			.xt-tab.on{color:var(--text-color);border-bottom-color:var(--text-color)}
-			.xt-tab.disabled{opacity:.5}
-			button.xt-tab{background:none;border:0;border-bottom:2px solid transparent;cursor:pointer}
-			button.xt-tab:focus-visible{outline:2px solid var(--blue-500);outline-offset:-2px}
-			.xt-switch.xt-auto{margin-left:auto;padding:0 4px;white-space:nowrap}
-			.xt-restart{color:var(--text-on-blue);font-weight:600}
-			.xt-drop{display:flex;flex-direction:column;align-items:center;gap:4px;padding:28px 16px;border:2px dashed var(--border-color);border-radius:8px;cursor:pointer;margin:12px 0;background:var(--card-bg)}
-			.xt-drop:hover,.xt-drop:focus-within{border-color:var(--blue-500)}
-			.xt-drop-t{font-weight:600;font-size:14px} .xt-drop-d{font-size:12px;color:var(--text-muted)}
-			.xt-up-busy{font-size:12px;color:var(--text-muted);margin:8px 0}
-			.xt-card.review{grid-template-columns:40px 1fr}
-			.xt-findings{margin-top:10px;font-size:12px;background:var(--bg-red);color:var(--text-on-red, var(--red-700));padding:8px 10px;border-radius:6px}
-			.xt-findings.warn{background:var(--alert-bg-warning);color:var(--text-color)}
-			.xt-findings ul{margin:4px 0 0 16px;padding:0} .xt-findings li{margin:2px 0;word-break:break-word}
-			.xt-confirm{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;margin-top:12px;max-width:520px}
-			.xt-confirm label{grid-column:1 / -1;font-size:12px;color:var(--text-muted);margin:0}
-			.xt-confirm.blocked{opacity:.6}
-			.xt-cnt{margin-left:6px;font-size:11px;background:var(--gray-200);color:var(--gray-700);border-radius:10px;padding:1px 7px}
-			.xt-list{display:flex;flex-direction:column;gap:10px}
-			.xt-foot{margin-top:14px}
-			.xt-card{display:grid;grid-template-columns:40px 1fr auto;gap:14px;padding:14px 16px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:8px}
-			.xt-card:is(.off,.incompatible) .xt-icon{opacity:.68}   /* only the decorative icon: faded text falls under 4.5:1 (light: #525252 at .68 on white ≈ 3.5:1) */
-			.xt-card:is(.off,.incompatible) .xt-desc{color:var(--text-muted)}
-			.xt-card.incompatible{border-color:var(--orange-100)}
-			.xt-icon{width:40px;height:40px;border-radius:8px;background:var(--gray-200);color:var(--gray-700);font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center}
-			.xt-head{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
-			.xt-name{font-weight:600;font-size:14px}
-			.xt-ver{font-family:var(--font-family-monospace);font-size:12px;color:var(--text-muted)}
-			.xt-pill{font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;line-height:16px}
-			.xt-pill.on{background:var(--bg-green);color:var(--text-on-green)}
-			.xt-pill.off,.xt-pill.busy{background:var(--gray-200);color:var(--gray-700)}
-			.xt-pill.bad{background:var(--bg-red);color:var(--text-on-red)}
-			.xt-pill.side{background:var(--yellow-100);color:var(--yellow-800)}
-			.xt-pill.paid{background:var(--teal-100);color:var(--teal-600)}
-			.xt-pill.upd{background:var(--bg-orange);color:var(--text-on-orange)}
-			.xt-pub{font-size:12px;color:var(--text-muted);margin-top:2px}
-			.xt-desc{font-size:13px;margin-top:6px;max-width:66ch}
-			.xt-perms{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
-			.xt-perm{font-family:var(--font-family-monospace);font-size:11px;padding:1px 6px;border-radius:4px;background:var(--gray-200);color:var(--gray-700)}
-			.xt-perm.hi{background:var(--bg-red);color:var(--text-on-red)}
-			.xt-perm.new{background:var(--yellow-100);color:var(--yellow-800)}
-			.xt-perm.gone{text-decoration:line-through}
-			.xt-kv.xt-permdiff{grid-template-columns:max-content 1fr;align-items:start}
-			.xt-permdiff .xt-perms{margin-top:0}
-			.xt-pub .xt-mono,.xt-backup code{overflow-wrap:anywhere}
-			.xt-fold{margin:10px 0;font-size:13px}
-			.xt-fold summary{cursor:pointer;font-weight:600;color:var(--text-color)}
-			.xt-fold summary:focus-visible{outline:2px solid var(--blue-500);outline-offset:2px}
-			.xt-fold-body{margin-top:6px;padding:4px 12px;border-left:2px solid var(--border-color);max-height:320px;overflow:auto;font-weight:400}
+			.xt-wrap{max-width:1100px;margin:0 auto;padding:4px 16px 40px}
+			.xt-bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:12px}
+			.xt-auto{margin-left:auto}
+			.xt-status,.xt-muted,.xt-kv .k{color:var(--text-muted)}
+			.xt-warn{color:var(--text-on-orange)} .xt-bad{color:var(--text-on-red)}
+			.xt-list{display:flex;flex-direction:column;gap:12px}
+			.xt-foot{margin-top:16px}
+			.xt-card{display:flex;gap:16px;padding:12px 16px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)}
+			.xt-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+			.xt-head{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+			.xt-name{font-weight:600;font-size:14px;color:var(--heading-color)}
+			.xt-desc{max-width:80ch}
+			.xt-meta{display:flex;flex-wrap:wrap;gap:4px 16px}
+			.xt-link,.xt-fold summary{padding:0;border:0;background:none;color:var(--text-muted);text-decoration:underline;cursor:pointer}
+			.xt-link:focus-visible,.xt-fold summary:focus-visible{outline:2px solid var(--blue-500);outline-offset:2px}
+			.xt-fold[open]{flex-basis:100%}
+			.xt-fold-body{max-height:320px;overflow:auto}
 			.xt-fold-body :is(h1,h2,h3,h4,h5,h6){font-size:13px;font-weight:600;margin:10px 0 4px}
-			.xt-fold-body ul{margin:2px 0;padding-left:18px}
-			.xt-backup{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}
-			.xt-backup .k{font-weight:600}
-			.xt-backup code{background:none;padding:0;color:inherit}
-			.xt-git{margin:0 0 12px;padding:12px 14px;border:1px solid var(--border-color);border-radius:8px;background:var(--card-bg)}
-			.xt-git-t{font-weight:600;font-size:13px;margin-bottom:8px}
-			.xt-git-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,200px) auto;gap:8px 10px;align-items:end}
-			.xt-field label{display:block;font-size:12px;color:var(--text-muted);margin:0 0 2px}
-			.xt-git-d{font-size:12px;color:var(--text-muted);margin-top:6px}
-			.xt-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-muted);margin-top:8px;align-items:center}
-			.xt-ok{color:var(--text-on-green)} .xt-bad{color:var(--text-on-red)}
-			.xt-progress{margin-top:8px;font-size:12px;color:var(--text-muted)}
-			.xt-bar{height:4px;border-radius:2px;background:var(--gray-200);overflow:hidden;margin-bottom:4px}
-			.xt-bar i{display:block;width:40%;height:100%;background:var(--blue-500);animation:xt-slide 1.2s ease-in-out infinite}
-			@keyframes xt-slide{0%{margin-left:-40%}100%{margin-left:100%}}
-			@media (prefers-reduced-motion: reduce){.xt-bar i{animation:none;width:100%}}
-			.xt-failed{margin-top:8px;font-size:12px;color:var(--text-on-red);background:var(--bg-red);padding:6px 8px;border-radius:6px;line-height:1.45}
-			.xt-actions{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
-			.xt-btnrow{display:flex;gap:6px}
-			.xt-mobile-toggle{display:none}
-			.xt-switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text-muted);user-select:none;margin:0}
-			.xt-switch input{position:absolute;opacity:0;width:0;height:0}
-			.xt-knob{width:34px;height:20px;border-radius:10px;background:var(--gray-400);position:relative;transition:background .15s}
-			.xt-knob::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--white);transition:left .15s}
-			.xt-switch.on .xt-knob{background:var(--green-500)} .xt-switch.on .xt-knob::after{left:16px}
-			.xt-switch.locked{cursor:not-allowed} .xt-switch.locked .xt-knob{opacity:.6}
-			.xt-switch input:focus-visible + .xt-knob{outline:2px solid var(--blue-500);outline-offset:2px}
-			.xt-more .dropdown-item{cursor:pointer}
-			.xt-danger-text{color:var(--red-600)}
-			.xt-kv{display:grid;grid-template-columns:90px 1fr;gap:6px 12px;font-size:13px;margin:10px 0}
-			.xt-kv .k{color:var(--text-muted);font-weight:600} .xt-kv .v{line-height:1.45}
-			.xt-empty{text-align:center;padding:48px 16px;border:1px dashed var(--border-color);border-radius:8px}
-			.xt-empty-t{font-weight:600;font-size:14px} .xt-empty-d{font-size:13px;color:var(--text-muted);margin-top:6px;max-width:52ch;margin-inline:auto}
+			.xt-perms{margin:4px 0;padding-left:18px}
+			.xt-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:8px 0}
+			.xt-kv .xt-perms{margin-top:0}
+			.xt-backup{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px}
+			.xt-backup code{padding:0;background:none;color:inherit}
+			.xt-actions{display:flex;align-items:center;align-self:flex-start;gap:8px}
+			.xt-switch{display:inline-flex;align-items:center;gap:6px;margin:0 8px;cursor:pointer}
+			.xt-git{margin:20px 0}
+			.xt-git-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,200px) auto;gap:8px;align-items:end;margin:8px 0}
+			.xt-confirm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;max-width:520px;margin-top:8px}
+			.xt-confirm label{grid-column:1 / -1;margin:0}
 			@media (max-width:768px){
-				.xt-card{grid-template-columns:36px 1fr}
-				.xt-actions{grid-column:1 / -1;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start}
-				.xt-switch{display:none}
-				.xt-switch.xt-auto{display:inline-flex;min-height:44px}
-				.xt-btnrow{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
-				.xt-mobile-toggle{display:inline-block}
-				.xt-actions .xt-btn,.xt-confirm .xt-btn,.xt-drop{min-height:44px}
-				.xt-confirm{grid-template-columns:1fr} .xt-confirm .xt-btn{width:100%}
-				.xt-btnrow .xt-btn,.xt-btnrow .dropdown{min-height:44px;min-width:44px;width:100%}
-				.xt-btnrow .dropdown > .xt-btn{width:100%;height:44px}
-				.xt-kv,.xt-kv.xt-permdiff{grid-template-columns:1fr}
-				.xt-git-row{grid-template-columns:1fr}
-				.xt-git .xt-btn,.xt-copy,.xt-link{min-height:44px;min-width:44px}
-				.xt-git .xt-btn{width:100%}
-				.xt-fold summary{padding-block:13px}
+				.xt-card{flex-direction:column}
+				.xt-kv,.xt-git-row,.xt-confirm{grid-template-columns:minmax(0,1fr)}
+				.xt-wrap .btn,.xt-link,.xt-switch{min-height:44px;min-width:44px}
+				.xt-fold summary{padding-block:12px}
 				.xt-dialog .modal-footer .btn{min-height:44px}
 				.xt-dialog .modal-header .btn-modal-close{min-height:44px;min-width:44px}
 			}`;

@@ -147,9 +147,8 @@ def require_tender_reference(doc, *, mode_of_payment: str,
 			frappe.throw(message(missing if amount > 0 else -missing))
 		if looks_like_pan(reference):
 			frappe.throw(_(
-				"The reference on the {0} row of {1} looks like a full card "
-				"number. Record the approval / confirmation code — never the "
-				"card number."
+				"The reference on the {0} row of {1} looks like a full card number. Enter the approval "
+				"or confirmation code instead."
 			).format(mode_of_payment,
 				frappe.format_value(abs(amount), {"fieldtype": "Currency"})))
 
@@ -207,10 +206,9 @@ def require_full_payment(doc, method: str | None = None) -> None:
 		return
 	fmt = lambda v: frappe.format_value(v, {"fieldtype": "Currency"})  # noqa: E731
 	message = _(
-		"This sale comes to {0} but {1} of it is not paid yet, so it cannot be completed. If the customer pays the "
-		"rest later, leave it as a draft: what was paid stays on the order, and you collect the rest from Recent "
-		"Orders → Edit.").format(fmt(total), fmt(short))
+		"{1} of this {0} sale is not paid yet, so it cannot be completed. To take the rest later, leave "
+		"it as a draft and collect it from Recent Orders → Edit.").format(fmt(total), fmt(short))
 	if "ffl_integrations" in frappe.get_installed_apps():  # the card integration, and its manual-settlement box
-		message += " " + _("A card charged outside the register (Virtual Terminal) goes in the Credit Card amount, "
-			"with a manager ticking Manual Card Settlement and entering the approval code.")
+		message += " " + _("A card charged outside the register (Virtual Terminal) goes in the Credit Card amount. A "
+			"manager ticks Manual Card Settlement and enters the approval code.")
 	frappe.throw(message)

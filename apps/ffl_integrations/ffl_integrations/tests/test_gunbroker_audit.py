@@ -109,7 +109,7 @@ class TestChecks(_AuditCase):
 			out = audit.disposed_no_si()
 		self.assertIn("was cancelled", out[0])
 		self.assertIn("amendment", out[0])
-		self.assertNotIn("still Draft", out[0])
+		self.assertNotIn("still a draft", out[0])
 
 	def test_a_draft_invoice_counts_as_no_invoice(self):
 		# For gross receipts it IS none: the guns left, the sale is not on the
@@ -124,7 +124,7 @@ class TestChecks(_AuditCase):
 			out = audit.disposed_no_si()
 		self.assertEqual(len(out), 1)
 		self.assertIn("GB-ORD-1", out[0])
-		self.assertIn("still Draft", out[0])
+		self.assertIn("still a draft", out[0])
 
 	def test_a_posted_invoice_is_not_reported_here(self):
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": "ACC-SINV-1"})]
@@ -250,7 +250,7 @@ class TestChecks(_AuditCase):
 			"name": "GB-ORD-6", "order_status": "Cancelled",
 			"payment_mode_used": "GunBroker Check", "payment_reference_no": "4472",
 			"payment_received_on": "2026-08-01", "payment_amount": 1245.99})])
-		self.assertIn("CANCELLED", out[0])
+		self.assertIn("cancelled on GunBroker", out[0])
 		self.assertIn("refund", out[0].lower())
 
 	def test_the_predicate_leads_on_what_pos_recorded(self):
@@ -301,7 +301,7 @@ class TestChecks(_AuditCase):
 			"payment_mode_used": "GunBroker Check", "payment_reference_no": "4474",
 			"payment_received_on": "2026-08-01", "payment_amount": 1245.99,
 			"refund_handled_at": None})])
-		self.assertIn("CANCELLED", out[0])
+		self.assertIn("cancelled on GunBroker", out[0])
 		self.assertIn("following your GunBroker refund procedure", out[0])
 		self.assertIn('"GunBroker Order #998877"', out[0])
 		self.assertIn("fill in Refund Handled At on the GunBroker Order", out[0])
@@ -556,7 +556,7 @@ class AuctionsThatRanOut(FrappeTestCase):
 				side_effect=lambda subject, message, **kw: sent.update(
 					subject=subject, message=message, **kw)):
 			audit._alert("auction_unsold", ["SN-1", "SN-2"])
-		self.assertIn("2 serial(s)", sent["subject"])
+		self.assertIn("2 serials", sent["subject"])
 		self.assertIn("auction ended without a sale", sent["subject"])
 		self.assertIn("SN-2", sent["message"])
 		self.assertEqual(sent["dedup_key"], "gb_audit_auction_unsold")

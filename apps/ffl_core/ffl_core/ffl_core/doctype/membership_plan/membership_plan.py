@@ -49,7 +49,7 @@ class MembershipPlan(Document):
 		if self.terms_template:
 			tpl = frappe.db.get_value("Agreement Template", self.terms_template, ["scope", "active"], as_dict=True)
 			if not tpl or tpl.scope != "Per document":
-				frappe.throw(_("{0} must be a Per document agreement: it is signed for each membership.").format(
+				frappe.throw(_("{0} must be a Per document agreement, because it is signed for each membership.").format(
 					escape_html(self.terms_template)))
 		self._check_eligibility()
 		from ffl_core.membership_benefits import validate_plan_benefits
@@ -59,8 +59,8 @@ class MembershipPlan(Document):
 		if before and (before.item != self.item or before.billing_period != self.billing_period
 				or cint(before.term_months) != cint(self.term_months)) \
 				and frappe.db.exists("Membership", {"plan": self.name}):
-			frappe.throw(_("This plan already has members: its billed item, billing period and term stay. Make a "
-				"new plan instead."))
+			frappe.throw(_("This plan already has members, so its billed item, billing period and term cannot "
+				"change. Make a new plan instead."))
 
 	def _check_term(self) -> None:
 		from ffl_core.membership import check_term
@@ -80,8 +80,8 @@ class MembershipPlan(Document):
 		from ffl_core.verification import plan_categories
 
 		if plan_categories(self.fallback_plan):
-			frappe.throw(_("{0} asks for a verification too: renewals without one fall back to a plan that "
-				"does not.").format(escape_html(self.fallback_plan)))
+			frappe.throw(_("{0} asks for a verification too. Pick a plan that does not.").format(
+				escape_html(self.fallback_plan)))
 
 	def _check_members_fit(self) -> None:
 		"""Fewer people per membership than a live membership already shares is refused: remove members
@@ -144,7 +144,7 @@ class MembershipPlan(Document):
 				"parent": ("!=", self.name or "")}, fields=["parent", "item"]):
 			taken.setdefault(row.item, row.parent)
 		if self.item in taken:
-			frappe.throw(_("{0} is already billed by plan {1}: each plan needs its own item.").format(
+			frappe.throw(_("{0} is already billed by plan {1}. Each plan needs its own item.").format(
 				escape_html(self.item), escape_html(taken[self.item])))
 
 	def on_update(self):
@@ -158,6 +158,6 @@ class MembershipPlan(Document):
 
 			changed = apply_deferred_settings()
 			if changed:
-				frappe.msgprint("<br>".join([_("Memberships defer their revenue day by day, so Accounts Settings "
-					"were changed:")] + [escape_html(c) for c in changed]), title=_("Accounts Settings"),
+				frappe.msgprint("<br>".join([_("Memberships book their income day by day, so these Accounts "
+					"Settings were changed:")] + [escape_html(c) for c in changed]), title=_("Accounts Settings"),
 					indicator="blue")

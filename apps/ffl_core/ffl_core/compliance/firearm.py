@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import escape_html, flt, format_datetime
 
+from ffl_core.acquisition import _existing as open_acquisition
 from ffl_core.firearm import (
 	ALL_FIREARM_GROUPS as FIREARM_ITEM_GROUPS,  # noqa: F401  re-exported for legacy callers
+	is_consignment_acquisition_type,
 	is_firearm_item,
 	is_regulated_firearm_item,
 )
+from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_FIELDS
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.serials import serials_for_line
 from ffl_core.utils import split_serials
@@ -177,12 +180,68 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 		if qty > 1 or len(serials) > 1:
 			n = max(int(qty) if qty > 0 else 0, len(serials), 2)
 			frappe.throw(
-				_("Row #{0} ({1}) rings {2} firearms on one line. Each firearm must "
-					"be its own line with quantity 1 so it gets its own 4473 and "
-					"bound-book entry. Remove this line and add {2} separate lines, "
-					"one gun per line.").format(row.idx, row.item_code, n),
+				_("Row #{0} ({1}) has {2} firearms on one line. Remove it and add {2} lines, one gun "
+					"each, so that each gun gets its own 4473.").format(row.idx, row.item_code, n),
 				title=_("One Firearm Per Line"),
 			)
+
+
+def gun_owner(item_code: str, serial: str) -> str | None:
+	"""Whose gun this is while it is in the store: the customer a transfer in was received for, or
+	the one who left it for repair (gunsmith.ACQUISITION_TYPE). Any other source_customer is a seller."""
+	acquisition = open_acquisition(item_code, serial)
+	if not acquisition:
+		return None
+	received_for, source, kind = frappe.db.get_value("FFL Acquisition", acquisition,
+		["transfer_for_customer", "source_customer", "transaction_type"])
+	return received_for or (source if kind == "Gunsmithing" else None)
+
+
+def _consignor(item_code: str, serial: str) -> str | None:
+	"""Who left this gun here to be sold, by its receipt or the Consignment tick on its Serial No.
+	Not its gun_owner: a consigned gun is sold to anybody."""
+	acquisition = open_acquisition(item_code, serial)
+	source, kind = (frappe.db.get_value("FFL Acquisition", acquisition,
+		["source_customer", "transaction_type"]) if acquisition else None) or (None, None)
+	return source if is_consignment_acquisition_type(kind) \
+		or frappe.db.get_value("Serial No", serial, "is_consignment") else None
+
+
+def refuse_wrong_gun_on_transfer(doc, method: str | None = None) -> None:
+	"""validate (POS Invoice): on a transfer ticket, only a manager lets one customer's gun go home
+	with another, or one of the store's own guns leave at $0. Only what this save changes is asked:
+	a clerk may finish a ticket a manager started."""
+	from ffl_core.custody import is_custody_serial
+	from ffl_core.customer_flags import is_manager
+
+	if doc.get("is_return") or not doc.get("is_ffl_transfer") or is_manager():
+		return
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	lines = before.items if before and before.is_ffl_transfer and before.customer == doc.customer else []
+	settled = regulated_firearm_serials(lines)
+	settled_free = regulated_firearm_serials([row for row in lines if not flt(row.rate)])
+	for row in doc.items:
+		for serial in regulated_firearm_serials([row]):
+			owner = gun_owner(row.item_code, serial)
+			if owner and owner != doc.customer and serial not in settled:
+				frappe.throw(
+					_("{0} belongs to {1}. Check the gun and the customer, or ask a manager.").format(
+						serial, frappe.db.get_value("Customer", owner, "customer_name") or owner),
+					title=_("Another customer's gun"))
+			if not (owner or flt(row.rate) or serial in settled_free or is_custody_serial(serial)
+					or _consignor(row.item_code, serial) == doc.customer):
+				frappe.throw(
+					_("{0} is a store gun. Sell it on the register, or ask a manager to start this transfer.").format(
+						serial), title=_("Store gun"))
+
+
+def drop_sales_invoice_fields(doc, method: str | None = None) -> None:
+	"""before_validate (POS Invoice): a ticket has none of these Sales Invoice fields, so a value on
+	one came with the request. Every check that steps aside for a merge, a shipment to an FFL or a
+	channel's invoice would believe it."""
+	for field in ("is_consolidated", "ffl_destination_ffl", *CHANNEL_INVOICE_FIELDS):
+		if doc.get(field) and not doc.meta.has_field(field):
+			doc.set(field, None)
 
 
 def _how_to_clear_4473() -> str:
@@ -201,13 +260,11 @@ def _how_to_clear_4473() -> str:
 	"""
 	if paper_4473_mode():
 		return _(
-			"This store is in Paper 4473 Mode: complete the paper form, run the "
-			"background check, then click 'Record Paper 4473' on the payment screen.")
+			"Complete the paper form, run the background check, then click Record Paper 4473 on the "
+			"payment screen.")
 	return _(
-		"Click FastBound 4473, complete the form in FastBound, and wait for the webhook "
-		"to mark this order as Completed. If this store keeps PAPER 4473s instead, "
-		"switch on FFL Settings → Paper 4473 Mode and the counter gets a "
-		"'Record Paper 4473' button instead of this one.")
+		"Click FastBound 4473 and complete the form in FastBound. This order then updates by itself. A "
+		"store that keeps paper 4473s turns on Paper 4473 Mode in FFL Settings.")
 
 
 def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> None:
@@ -260,6 +317,9 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	# through POS, which carries the 4473/NICS fields and is gated normally.
 	customer = getattr(doc, "customer", None)
 	if customer and frappe.db.get_value("Customer", customer, "is_ffl_dealer"):
+		# ...but not a gun already booked out to the person whose 4473 is on this ticket.
+		if getattr(doc, "doctype", None) == "POS Invoice":
+			refuse_another_buyers_4473(doc, regulated_firearm_serials(getattr(doc, "items", None)))
 		return
 
 	# In-store pickup: a web order whose receiving FFL is our own licence. The
@@ -267,7 +327,8 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	# no destination FFL to skip on — and a Sales Invoice has no 4473 fields of
 	# its own to satisfy the check below. Read the proof where that 4473 records
 	# it instead: a committed Retail Sale disposition per serial on this order.
-	if getattr(doc, "doctype", None) == "Sales Invoice" and _web_retail_4473_covers(doc):
+	if getattr(doc, "doctype", None) == "Sales Invoice" and (
+			_web_retail_4473_covers(doc) or _gunbroker_pickup_covers(doc) or _is_gunbroker_credit_note(doc)):
 		return
 
 	# Counter pickup with a gun ordered to the store (api/counter_pickup): this
@@ -279,19 +340,21 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 			and not int(getattr(doc, "update_stock", 0) or 0):
 		return
 
-	form_status = (getattr(doc, "form_4473_status", None) or "").strip()
-	nics_status = (getattr(doc, "nics_status", None) or "").strip()
+	# Sales Invoice has neither field: a value on one came with the request and proves nothing.
+	proof = None if getattr(doc, "doctype", None) == "Sales Invoice" else doc
+	form_status = (getattr(proof, "form_4473_status", None) or "").strip()
+	nics_status = (getattr(proof, "nics_status", None) or "").strip()
 
 	if form_status != FORM_4473_REQUIRED:
 		frappe.throw(
-			_("Cannot submit firearm transfer: 4473 form status is '{0}', must be '{1}'. {2}")
+			_("The 4473 of this sale is '{0}'. It must be '{1}' before the firearm can leave. {2}")
 				.format(form_status or "(missing)", FORM_4473_REQUIRED, _how_to_clear_4473()),
 			title=_("4473 Required"),
 		)
 
 	if nics_status not in NICS_PROCEED_STATUSES:
 		frappe.throw(
-			_("Cannot submit firearm transfer: NICS status is '{0}', must be 'Proceed'. {1}")
+			_("The NICS result of this sale is '{0}'. It must be 'Proceed' before the firearm can leave. {1}")
 				.format(nics_status or "(missing)", _how_to_clear_4473()),
 			title=_("NICS Proceed Required"),
 		)
@@ -345,7 +408,7 @@ def _covered_serials(link: dict, serials) -> set[str]:
 	(ffl_integrations.fastbound.webhook._alert_invoice_serial_coverage). The alarm
 	is just an earlier preview of the gate, and the web and counter paths must
 	demand the SAME proof, so the only thing a caller may vary is WHICH document
-	the disposition is linked to. Only a Retail Sale disposition (what the webhook
+	the disposition is linked to, and the buyer it must name. Only a Retail Sale disposition (what the webhook
 	stamps Completed/Proceed) proves a 4473 for THIS buyer; a non-sale disposition
 	carrying those fields off-form must not satisfy any of them.
 	"""
@@ -395,9 +458,59 @@ def regulated_firearm_serials(rows) -> list[str]:
 	return list(dict.fromkeys(out))
 
 
-def covered_serials_for_invoice(invoice_name: str, serials) -> set[str]:
-	"""Coverage proved against a POS Invoice — the counter path."""
-	return _covered_serials({"linked_pos_invoice": invoice_name}, serials)
+def covered_serials_for_invoice(invoice_name: str, serials, customer: str | None = None) -> set[str]:
+	"""Coverage proved against a POS Invoice — the counter path. With `customer`, only
+	the 4473s that customer filled in count."""
+	link = {"linked_pos_invoice": invoice_name}
+	if customer:
+		link["customer"] = customer
+	return _covered_serials(link, serials)
+
+
+def let_go_of_voided_dispositions(doc, method: str | None = None) -> None:
+	"""POS Invoice on_trash: the voided bound-book entries of a draft (Redo 4473) do not keep it alive, or the
+	sale that fell through would hold its gun for good. The entry stays, and takes over what the ticket's
+	timeline says (the manager's reason is there), since that goes with the ticket. An entry that still
+	stands refuses the delete, as any linked record does."""
+	if doc.docstatus:
+		return
+	voided = frappe.get_all("FFL Disposition", filters={"linked_pos_invoice": doc.name, "docstatus": 2}, pluck="name")
+	if not voided:
+		return
+	kept = (doc.get("ffl_merged_into") or "").strip()
+	story = [_("Its ticket {0} was merged into {1}.").format(doc.name, kept) if kept
+		else _("Its ticket {0} was deleted.").format(doc.name)]
+	for note in frappe.get_all("Comment", filters={"reference_doctype": doc.doctype, "reference_name": doc.name,
+			"comment_type": "Comment"}, fields=["creation", "comment_email", "content"], order_by="creation"):
+		story.append(f"{format_datetime(note.creation)} {escape_html(note.comment_email or '')}: {note.content}")
+	for name in voided:
+		frappe.get_doc("FFL Disposition", name).add_comment("Comment", "<br>".join(story))
+		frappe.db.set_value("FFL Disposition", name, "linked_pos_invoice", None, update_modified=False)
+
+
+def keep_4473_number(doc, method: str | None = None) -> None:
+	"""POS Invoice after_delete: a ticket a 4473 was run on keeps its number out of use. Frappe hands the last
+	deleted number out again, and the 4473 records name the ticket: the next sale would take over this one's."""
+	if frappe.db.exists("Form 4473 Log", {"pos_invoice": ("like", f"%{doc.name}%")}):
+		from ffl_core.api.pos_recycle_bin import _ensure_series_counter
+		_ensure_series_counter(doc)
+
+
+def refuse_another_buyers_4473(doc, serials) -> None:
+	"""Stop when a gun on this ticket was cleared for a customer who is no longer on it, and
+	name them: the ticket still reads Completed, so staff cannot see why it is refused."""
+	others = covered_serials_for_invoice(doc.name, serials) - covered_serials_for_invoice(
+		doc.name, serials, customer=getattr(doc, "customer", None))
+	if not others:
+		return
+	buyer = frappe.db.get_value("FFL Disposition", {"linked_pos_invoice": doc.name,
+		"serial": ("in", sorted(others)), "disposition_type": "Retail Sale", "docstatus": 1}, "customer")
+	buyer = frappe.db.get_value("Customer", buyer, "customer_name") or buyer or _("another customer")
+	frappe.throw(
+		_("The 4473 on this order was completed for {0}. Put {0} back as the customer, or have a "
+			"manager run Redo 4473 for the new one.").format(buyer),
+		title=_("4473 for another customer"),
+	)
 
 
 def covered_serials_for_web_order(woo_online_order: str, serials) -> set[str]:
@@ -440,12 +553,36 @@ def _web_retail_4473_covers(doc) -> bool:
 	return not (needed - covered_serials_for_web_order(order, needed))
 
 
+def _gunbroker_pickup_covers(doc) -> bool:
+	"""A GunBroker order picked up here: its gun left on the order's $0 ticket, by a 4473 whose bound-book
+	entry names the order, or as a dealer's. The invoice books the money only
+	(ffl_integrations.gunbroker.pickup)."""
+	order = (getattr(doc, "gunbroker_order", None) or "").strip()
+	if not order or int(getattr(doc, "update_stock", 0) or 0):
+		return False
+	needed = set(regulated_firearm_serials(getattr(doc, "items", None)))
+	left = _covered_serials({"gunbroker_order": order}, needed)
+	for ticket in frappe.get_all("POS Invoice", filters={"gunbroker_order": order, "docstatus": 1, "is_return": 0},
+			fields=["name", "customer"]):
+		if frappe.db.get_value("Customer", ticket.customer, "is_ffl_dealer"):
+			left |= set(regulated_firearm_serials(frappe.get_doc("POS Invoice", ticket.name).items))
+	return bool(needed) and not needed - left
+
+
+def _is_gunbroker_credit_note(doc) -> bool:
+	"""A credit note on a GunBroker invoice. That invoice books money only, so no gun moves on either."""
+	return bool(getattr(doc, "is_return", 0) and not int(getattr(doc, "update_stock", 0) or 0)
+		and frappe.db.has_column("Sales Invoice", "gunbroker_order")
+		and frappe.db.get_value("Sales Invoice", getattr(doc, "return_against", None) or "", "gunbroker_order"))
+
+
 def _require_disposition_coverage(doc) -> None:
 	"""Reject submit unless every firearm row's serial has a committed FFL
 	Disposition (4473 Completed + NICS Proceed) linked to this POS Invoice.
 
-	Closes the bypass where a second firearm is added — or a row's serial is
-	changed — after the document-level 4473 status already flipped to Completed.
+	Closes the bypass where a second firearm is added — or a row's serial, or the
+	customer, is changed — after the document-level 4473 status already flipped to
+	Completed.
 	"""
 	# A qty>1 line carries its serials newline-joined — split so each gun is
 	# checked for its OWN disposition, never the raw "J4940\n7805C" string.
@@ -453,16 +590,15 @@ def _require_disposition_coverage(doc) -> None:
 	if not needed:
 		return
 
-	covered = covered_serials_for_invoice(doc.name, needed)
+	covered = covered_serials_for_invoice(doc.name, needed, customer=getattr(doc, "customer", None))
 	missing = sorted(needed - covered)
 	if missing:
-		frappe.throw(
-			_("Cannot submit: firearm serial(s) {0} have no completed 4473 with NICS "
-				"Proceed on this order. Each firearm must clear its own 4473 first.").format(
-				", ".join(missing)
-			),
-			title=_("4473 Coverage Required"),
-		)
+		refuse_another_buyers_4473(doc, missing)
+		message = _("Serial {0} has no completed 4473 with NICS Proceed on this order. Have a manager run "
+			"Redo 4473, then record the paper 4473 for every gun.") if paper_4473_mode() else _(
+			"Serial {0} has no completed 4473 with NICS Proceed on this order. Run a new 4473 for it in "
+			"FastBound. This order then updates by itself.")
+		frappe.throw(message.format(", ".join(missing)), title=_("4473 Coverage Required"))
 
 
 def _has_firearm_line(doc) -> bool:

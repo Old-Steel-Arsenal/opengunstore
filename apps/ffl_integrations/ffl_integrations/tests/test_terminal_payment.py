@@ -11,6 +11,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from ffl_core.api import manual_order
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.tests.test_build_order import BuildOrderMixin
 from ffl_integrations.payments import api
 from ffl_integrations.tests.site_fixtures import ensure_credit_card_mop_account, payroc_configured
@@ -165,6 +166,20 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(
 			client.create_payment_instruction.call_args.kwargs["order_id"], f"{si}-A2")
 
+	def test_the_invoice_lock_is_the_first_read_of_its_transaction(self, cc, _p, _r):
+		"""A request that waited for the lock must see the charge the other one started: any read before
+		the lock would pin an older snapshot (REPEATABLE READ)."""
+		si, _ = self._unpaid_order()
+		events, real = [], frappe.db.get_value
+
+		def spy(*args, **kwargs):
+			events.append("lock" if kwargs.get("for_update") else "read")
+			return real(*args, **kwargs)
+		with patch.object(api, "_safe_commit", side_effect=lambda: events.append("commit")), \
+				answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), side_effect=spy):
+			self._start(cc.from_settings.return_value, si)
+		self.assertEqual(events[events.index("lock") - 1], "commit")
+
 	def test_charge_is_inert_when_the_integration_is_off(self, cc, _p, ready):
 		ready.return_value = False
 		self.assertEqual(api.charge_sales_invoice("SINV-nope"), {"skip": True})
@@ -284,6 +299,306 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 			("CHARGED", "REF-TP-1", None))
 		self.assertTrue(alert.called)
 		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
+
+	def _unbooked_charge(self, client, amount=None):
+		"""An approval whose Payment Entry failed to book: the row is CHARGED with no payment_entry."""
+		si, outstanding = self._unpaid_order()
+		self._start(client, si, amount=amount)
+		ref = f"REF-{frappe.generate_hash(length=10)}"
+		_approved(client, amount=amount or outstanding, ref=ref)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("ledger down")), \
+				patch("ffl_integrations.payments.api.notify_admins"), \
+				self.assertRaises(frappe.ValidationError):
+			api.poll_sales_invoice_charge(si, "PI-TP-1")
+		client.create_payment_instruction.reset_mock()
+		return si, outstanding, ref
+
+	def test_charging_again_after_a_failed_booking_books_it_and_charges_nothing(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client)
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertTrue(res["ok"] and res["already"] and res["paid"])
+		self.assertEqual((res["unique_reference"], flt(res["amount"])), (ref, outstanding))
+		(rec,) = self._records(si)
+		self.assertEqual(res["payment_entry"], rec.payment_entry)
+		self.assertEqual(frappe.db.get_value("Payment Entry", rec.payment_entry,
+			["docstatus", "paid_amount", "reference_no"]), (1, outstanding, ref))
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0)
+
+	def test_booking_that_fails_again_still_starts_no_second_charge(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, _ref = self._unbooked_charge(client)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("ledger down")), \
+				patch("ffl_integrations.payments.api.notify_admins"), \
+				self.assertRaises(frappe.ValidationError):
+			api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
+
+	def test_a_charge_the_back_office_recorded_by_hand_is_not_booked_twice(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number=ref)["payment_entry"]
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertTrue(res["already"])
+		self.assertEqual((res["payment_entry"], self._records(si)[0].payment_entry), (by_hand, by_hand))
+		self.assertAlmostEqual(flt(frappe.db.get_value(
+			"Sales Invoice", si, "outstanding_amount")), outstanding - 40, places=2)
+		# Settled: the balance can be charged now.
+		self.assertEqual(self._start(client, si, iid="PI-TP-2")["instruction_id"], "PI-TP-2")
+
+	def test_a_charge_recorded_by_hand_under_its_approval_code_is_not_booked_twice(self, cc, _p, _r):
+		"""Record Payment asks for the approval code, so that is what the back office types."""
+		client = cc.from_settings.return_value
+		si, outstanding, _ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number="OK1")["payment_entry"]
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual((res["already"], res["payment_entry"]), (True, by_hand))
+		self.assertAlmostEqual(flt(frappe.db.get_value(
+			"Sales Invoice", si, "outstanding_amount")), outstanding - 40, places=2)
+
+	def test_another_payment_with_the_same_approval_code_is_not_taken_for_the_charge(self, cc, _p, _r):
+		"""Approval codes are short and repeat: another order's, another card charge's or a check's is not it."""
+		from ffl_integrations.tests.test_gunbroker_record_payment import _ensure_mode_account
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		_ensure_mode_account(manual_order.CHECK_MONEY_ORDER, frappe.db.get_value("Sales Invoice", si, "company"))
+		self._start(client, si, amount=None)          # books the charge
+		first = self._records(si)[0].payment_entry
+		self.assertEqual(frappe.db.get_value("Payment Entry", first, "reference_no"), ref)
+		frappe.db.set_value("Payment Entry", first, "reference_no", "OK1")    # a charge with no gateway reference
+		other, _owed = self._unpaid_order()
+		manual_order.record_payment(other, api.MODE_OF_PAYMENT_NAME, amount=20, transaction_number="OK1")
+		manual_order.record_payment(si, manual_order.CHECK_MONEY_ORDER, amount=10, transaction_number="OK1")
+		row = frappe._dict(name="new", sales_invoice=si, unique_reference="REF-NONE", approval_code="OK1")
+		self.assertFalse(api.entry_by_hand(row, frappe.db.get_value("Sales Invoice", si, "customer")))
+		self.assertFalse(api.entry_by_hand(frappe._dict(row, approval_code=None), None))
+
+	def test_an_unbooked_charge_on_a_paid_invoice_is_named_not_booked(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _outstanding, ref = self._unbooked_charge(client)
+		manual_order.record_payment(si, "Cash")
+		with self.assertRaisesRegex(frappe.ValidationError, ref):
+			api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertIsNone(self._records(si)[0].payment_entry)
+
+	# --- more money than the invoice owes ---------------------------------
+
+	def _cash_during_the_charge(self, si, amount):
+		"""Cash that reached the books while the card was on the terminal (past record_payment's check)."""
+		manual_order._book_payment_entry(frappe.get_doc("Sales Invoice", si), "Cash", amount)
+
+	@patch("ffl_integrations.payments.api.notify_admins")
+	def test_an_approval_over_the_balance_is_booked_whole(self, alert, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		self._cash_during_the_charge(si, 60)
+		_approved(client, amount=outstanding)
+		res = api.poll_sales_invoice_charge(si, "PI-TP-1")
+		self.assertTrue(res["ok"] and res["paid"])
+		pe = frappe.get_doc("Payment Entry", res["payment_entry"])
+		self.assertEqual((flt(pe.paid_amount), flt(pe.unallocated_amount), pe.reference_no, pe.mode_of_payment),
+			(outstanding, 60, "REF-TP-1", api.MODE_OF_PAYMENT_NAME))
+		self.assertEqual([(r.reference_name, flt(r.allocated_amount)) for r in pe.references],
+			[(si, outstanding - 60)])
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0)
+		self.assertEqual(alert.call_count, 1)
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Sales Invoice", "reference_name": si,
+			"content": ("like", "%more than%")}))
+
+	@patch("ffl_integrations.payments.api.notify_admins")
+	def test_an_approval_on_a_paid_invoice_is_the_customers_credit(self, alert, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		self._cash_during_the_charge(si, outstanding)
+		_approved(client, amount=outstanding)
+		res = api.poll_sales_invoice_charge(si, "PI-TP-1")
+		pe = frappe.get_doc("Payment Entry", res["payment_entry"])
+		self.assertEqual((pe.docstatus, flt(pe.paid_amount), flt(pe.unallocated_amount), pe.references),
+			(1, outstanding, outstanding, []))
+		self.assertEqual(alert.call_count, 1)
+
+	def test_no_payment_is_recorded_while_a_card_charge_is_running(self, cc, _p, ready):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		row = self._records(si)[0].name
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row, "payment_request", "PR-OPEN")
+		with self.assertRaisesRegex(frappe.ValidationError, "PR-OPEN.*hour"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
+		# The processor was switched off: nothing can finish the charge, so it does not hold the cash up.
+		ready.return_value = False
+		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
+
+	def test_a_payment_reads_the_charge_left_open_on_the_order_first(self, cc, _p, _r):
+		"""The screen was closed during the charge; the processor knows how it ended."""
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		client.poll_payment_instruction.side_effect = Exception("network down")
+		with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		client.poll_payment_instruction.side_effect = None
+		client.poll_payment_instruction.return_value = {"status": "CANCELED"}
+		client.create_payment_instruction.reset_mock()
+		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual(self._records(si)[0].status, "CANCELED")
+		# This one was approved: the money is recorded, and the clerk looks again before taking more.
+		self._start(client, si, amount=20, iid="PI-TP-2")
+		_approved(client, amount=20, ref="REF-LEFT-OPEN")
+		with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			manual_order.record_payment(si, "Cash", amount=20)
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding - 80, 2)
+		self.assertTrue(manual_order.record_payment(si, "Cash")["paid"])
+
+	# --- the order changes while a charge is running ----------------------
+
+	def _change(self, how, si):
+		if how == "cancel":
+			return manual_order.cancel_order(si, "changed their mind")
+		if how == "edit":
+			return manual_order.update_order(si, manual_order.get_order_for_edit(si)["payload"])
+		return frappe.get_doc("Sales Invoice", si).cancel()
+
+	def test_an_order_is_not_changed_while_its_card_charge_is_running(self, cc, _p, ready):
+		client = cc.from_settings.return_value
+		for how in ("cancel", "edit", "desk"):
+			with self.subTest(how=how):
+				ready.return_value = True
+				si, _ = self._unpaid_order()
+				self._start(client, si)
+				client.poll_payment_instruction.return_value = {"status": "IN_PROGRESS"}
+				with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+					self._change(how, si)
+				client.poll_payment_instruction.side_effect = Exception("network down")
+				with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+					self._change(how, si)
+				client.poll_payment_instruction.side_effect = None
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+				# Its processor was switched off: nothing can answer for the charge any more.
+				ready.return_value = False
+				self._change(how, si)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+
+	def test_an_order_is_locked_before_its_charges_when_it_is_changed(self, cc, _p, _r):
+		"""Every charge path locks the invoice first: a cancel that locked the charges first deadlocked with it.
+		The lock is its transaction's first read, or the charge it waited for would not be seen."""
+		client = cc.from_settings.return_value
+		events, get_value, sql = [], frappe.db.get_value, frappe.db.sql
+
+		def value(*args, **kwargs):
+			events.append("invoice" if kwargs.get("for_update") else "read")
+			return get_value(*args, **kwargs)
+
+		def query(*args, **kwargs):
+			events.append("charges")
+			return sql(*args, **kwargs)
+		for how in ("cancel", "edit"):
+			with self.subTest(how=how):
+				si, _ = self._unpaid_order()
+				self._start(client, si)
+				client.poll_payment_instruction.return_value = {"status": "IN_PROGRESS"}
+				events.clear()
+				with patch.object(api, "_safe_commit", side_effect=lambda: events.append("commit")), \
+						answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), side_effect=value), \
+						answer_only("frappe.db.sql", lambda q, *a, **k: "tabCard Terminal Payment" in str(q)
+							and "for update" in str(q).lower(), side_effect=query), \
+						self.assertRaisesRegex(frappe.ValidationError, "still running"):
+					self._change(how, si)
+				first = events.index("invoice")
+				self.assertEqual(events[first - 1], "commit")
+				self.assertLess(first, events.index("charges"))
+
+	def test_an_approval_found_while_changing_the_order_is_recorded_first(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		for how in ("cancel", "edit", "desk"):
+			with self.subTest(how=how):
+				si, outstanding = self._unpaid_order()
+				self._start(client, si)
+				_approved(client, amount=outstanding, ref=f"REF-LATE-{how}")
+				with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+					self._change(how, si)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, ["docstatus", "outstanding_amount"]), (1, 0))
+				self.assertTrue(self._records(si)[0].payment_entry)
+
+	def test_a_charge_linked_to_its_entry_stays_linked_when_the_change_is_refused(self, cc, _p, _r):
+		"""The refusal rolls the request back: what was linked has to be committed before it, or every retry
+		is refused the same way."""
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number=ref)["payment_entry"]
+		committed = []
+		with patch.object(api, "_safe_commit", side_effect=lambda: committed.append(self._records(si)[0].payment_entry)), \
+				self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			self._change("cancel", si)
+		self.assertEqual(committed[-1:], [by_hand])
+		out = manual_order.cancel_order(si, "changed their mind", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], 40, places=2)
+
+	def test_a_refused_cancel_leaves_the_orders_distributor_orders_alone(self, cc, _p, _r):
+		"""Recording the approval commits: what the cancel wrote before that would stay although it is refused."""
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		_approved(client, amount=outstanding, ref="REF-LATE-DO")
+		leg = frappe.get_doc({"doctype": "Distributor Order", "distributor": "RSR", "status": "Draft",
+			"source_doctype": "Sales Invoice", "source_name": si})
+		leg.flags.ignore_mandatory = leg.flags.ignore_links = True
+		leg.insert(ignore_permissions=True)
+		with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			self._change("desk", si)
+		self.assertEqual(frappe.db.get_value("Distributor Order", leg.name, "status"), "Draft")
+
+	def test_a_declined_charge_does_not_hold_the_order(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _ = self._unpaid_order()
+		self._start(client, si)
+		_declined(client)
+		self.assertTrue(self._change("cancel", si)["ok"])
+		self.assertEqual(self._records(si)[0].status, "DECLINED")
+
+	def test_a_saved_card_charge_without_an_answer_holds_the_order(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _ = self._unpaid_order()
+		self._start(client, si)
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._records(si)[0].name, "saved_card", "SC-1")
+		with self.assertRaisesRegex(frappe.ValidationError, "Charge saved card"):
+			self._change("cancel", si)
+		client.poll_payment_instruction.assert_not_called()
+
+	def test_the_sweep_records_a_counter_charge_whose_screen_was_closed(self, cc, _p, _r):
+		from ffl_integrations.payments import pay_link
+
+		client = cc.from_settings.return_value
+		orders = {}
+		for case, minutes in (("fresh", 1), ("answered", 10), ("saved card", 10), ("given up", 3 * 24 * 60)):
+			si, outstanding = self._unpaid_order()
+			self._start(client, si, iid=f"PI-{case}")
+			row = self._records(si)[0].name
+			frappe.db.set_value(api.TERMINAL_PAYMENT, row, {"creation":
+				frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-minutes),
+				"saved_card": "SC-1" if case == "saved card" else None}, update_modified=False)
+			orders[case] = si
+		_approved(client, amount=outstanding, ref="REF-SWEPT")
+		client.poll_payment_instruction.reset_mock()
+		pay_link.sweep()
+		status = {case: self._records(si)[0].status for case, si in orders.items()}
+		self.assertEqual(status, {"fresh": "IN_PROGRESS", "answered": "CHARGED", "saved card": "IN_PROGRESS",
+			"given up": "IN_PROGRESS"})
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", orders["answered"], "outstanding_amount")), 0)
 
 	# --- cancel -----------------------------------------------------------
 

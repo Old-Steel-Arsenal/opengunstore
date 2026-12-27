@@ -56,15 +56,12 @@ DEFAULT_TIMEOUT = 30
 # Fixed path prefix for every Direct Connect POS endpoint (Direct Connect manual, API base path).
 API_PREFIX = "api/rsrbridge/1.0/pos"
 
-# The 12 Direct Connect POS endpoints (all POST + JSON).
+# The Direct Connect POS endpoints used here (all POST + JSON).
 EP_CHECK_CATALOG = "check-catalog"
 EP_PLACE_ORDER = "place-order"
 EP_CHECK_ORDER = "check-order"
 EP_CHECK_COMBINED_ORDER = "check-combined-order"
 EP_GET_ITEMS = "get-items"
-EP_GET_ITEM_ATTRIBUTES = "get-item-attributes"
-EP_GET_DELETED_ITEMS = "get-deleted-items"
-EP_GET_TRANSFER_DEALERS = "get-transfer-dealers"
 EP_DEALER_ACCEPT_TRANSFERS = "dealer-accept-transfers"
 EP_UPDATE_ORDER_FFL = "update-order-ffl"
 EP_GET_SHIPMENTS = "get-shipments"
@@ -413,7 +410,7 @@ class RSRClient:
 				exc.status_code is None or exc.status_code >= 500)
 			if not ambiguous:
 				raise
-			existing = self._find_existing_order(po_num, account)
+			existing = self.find_existing_order(po_num, account)
 			if existing is not None:
 				return existing
 			raise RSRError(
@@ -421,7 +418,7 @@ class RSRClient:
 				f"not resubmitting.",
 				status_code=exc.status_code, terminal=False) from exc
 
-	def _find_existing_order(self, po_num: str, account: Account) -> dict | None:
+	def find_existing_order(self, po_num: str, account: Account) -> dict | None:
 		"""The RSR order for this PONum if it exists (direct or combined), else None."""
 		try:
 			status = self.check_order(po_num, account)
@@ -467,34 +464,12 @@ class RSRClient:
 		Keywords/Departments/Manufacturers/ModifiedSince/Limit/Offset/
 		WithAttributes/... and pages the whole catalog; a PartNum or Items[]
 		"filter" is silently ignored and the full catalog page comes back
-		(live-verified: TotalFound echoed the entire book). Per-SKU reads are
-		check_catalog (price/qty) or get_item_attributes (attributes).
+		(live-verified: TotalFound echoed the entire book). The per-SKU read is
+		check_catalog (price/qty).
 
 		Returns the raw envelope (TotalFound/RowCount/Items[]) so callers can
 		paginate on TotalFound."""
 		return self._post(EP_GET_ITEMS, dict(filters or {}), account)
-
-	def get_item_attributes(self, sku: str, account: Account) -> list[dict]:
-		"""Structured attributes ([{Name, Value}, ...]) for ONE RSR stock #.
-		Single-item only: the endpoint takes LookupBy S + PartNum and rejects an
-		Items[] batch with 96 "PartNum is required" (live-verified)."""
-		data = self._post(EP_GET_ITEM_ATTRIBUTES,
-			{"LookupBy": "S", "PartNum": str(sku)}, account)
-		return _extract_list(data, "Attributes", "Items", "Data")
-
-	def get_deleted_items(self, account: Account) -> list[dict]:
-		"""SKUs RSR has discontinued/removed. Response rows are LOWERCASE
-		({"sku", "deleted_date"}, live-verified) and page at 9,999."""
-		data = self._post(EP_GET_DELETED_ITEMS, {}, account)
-		return _extract_list(data, "Items", "Deleted", "Data")
-
-	def get_transfer_dealers(self, account: Account = "fulfillment") -> list[dict]:
-		"""The COMPLETE transfer-dealer list (~15k rows of {Name, Street, City,
-		State, Zip, FFL}). The endpoint has no server-side filter — a SearchZip
-		param is silently ignored (live-verified) — so callers filter locally.
-		Per-FFL verification is dealer_accept_transfers, not this list."""
-		data = self._post(EP_GET_TRANSFER_DEALERS, {}, account)
-		return _extract_list(data, "Dealers", "Data")
 
 	def dealer_accept_transfers(self, ffl: str, account: Account = "fulfillment") -> dict:
 		"""Per-FFL FDS pre-check: does RSR have this FFL on file, and does the

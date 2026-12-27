@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Avatar, Badge, Button } from 'frappe-ui'
+import { Badge, Button } from 'frappe-ui'
 import { app, crm, fail } from '../api.js'
 import { timeLabel } from '../format.js'
 import CustomerCard from '../components/CustomerCard.vue'
@@ -18,7 +18,7 @@ async function write() {   // the old CRM's Email button on a contact: their ope
   await crm('open_deal', { contact: props.contact }).then((deal) => router.push('/c/' + encodeURIComponent(deal))).catch(fail)
   starting.value = false
 }
-const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
+const heading = 'mb-2 text-base-medium'
 </script>
 
 <template>
@@ -28,13 +28,12 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
     <div class="mx-auto max-w-4xl px-4 py-5 sm:px-6">
       <Button variant="ghost" label="Customers" icon-left="lucide-arrow-left" @click="router.push('/customers')" />
       <div class="mt-3 flex flex-wrap items-center gap-4">
-        <Avatar :label="c.title" size="2xl" />
         <div class="min-w-0 flex-1"><h1 class="break-words text-2xl-semibold">{{ c.title }}</h1><div class="break-words text-base text-ink-gray-6">{{ [c.email !== c.title && c.email, c.phone].filter(Boolean).join(' · ') }}</div></div>
-        <Button v-if="c.email" variant="solid" label="Email" icon-left="lucide-mail" :loading="starting" @click="write" />
+        <Button v-if="c.email" variant="solid" label="Email" :loading="starting" @click="write" />
         <a v-if="c.customer" :href="'/app/customer/' + encodeURIComponent(c.customer.customer)" target="_blank"><Button label="Open in POS" icon-right="lucide-external-link" /></a>
       </div>
-      <div class="mt-6 grid gap-8 md:grid-cols-[3fr_2fr]">
-        <section>
+      <div class="mt-6 grid grid-cols-1 gap-8 md:grid-cols-[3fr_2fr]">
+        <section class="min-w-0">
           <h2 :class="heading">Conversations</h2>
           <router-link v-for="x in c.conversations" :key="x.name" :to="'/c/' + encodeURIComponent(x.name)" class="flex items-start gap-3 border-t border-outline-gray-1 py-2.5 text-base hover:bg-surface-gray-1">
             <span class="min-w-0 flex-1"><span class="block truncate">{{ x.subject }}</span><span class="line-clamp-2 text-ink-gray-5">{{ x.text }}</span></span>

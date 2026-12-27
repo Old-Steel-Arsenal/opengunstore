@@ -295,6 +295,36 @@ class FilingProducts(_TreeCase):
 		self.assertEqual(it.item_group, "Magazine")
 		self.assertFalse(it.catalog_category)
 
+	def test_no_master_category_files_a_firearm_under_its_own_type(self):
+		from ffl_integrations.lipseys.promote import promote_to_item as lipseys
+		from ffl_integrations.rsr.promote import lookup_for_item_form, promote_to_item as rsr
+		from ffl_integrations.sports_south.promote import promote_to_item as sports_south
+
+		frappe.get_doc({"doctype": "Item Group", "item_group_name": "Receiver",
+			"parent_item_group": "Firearm", "is_group": 0}).insert(ignore_permissions=True)
+
+		def gun(sku, department, klass):
+			if frappe.db.exists("Item", sku):
+				frappe.delete_doc("Item", sku, ignore_permissions=True, force=True)
+			return {"sku": sku, "department": department, "product_class": klass, "ffl_required": 1,
+				"short_description": "ACME TEST FIREARM", "cost": 100.0}
+
+		catalog_stub.seed_catalog([gun("M3B-LP-SG", "Shotgun", "Long Gun"),
+			gun("M3B-LP-RV", "Revolver", "Handgun"), gun("M3B-LP-RF", "Rifle", "Long Gun")], distributor="lipseys")
+		catalog_stub.seed_catalog([gun("M3B-SS-SG", "48", "Long Gun"), gun("M3B-SS-RV", "64", "Handgun")],
+			distributor="ss")
+		catalog_stub.seed_catalog([gun("M3B-LOWER", "41", "Other Firearm")], distributor="rsr")
+		for promote, sku, group in ((lipseys, "M3B-LP-SG", "Shotgun"), (lipseys, "M3B-LP-RV", "Revolver"),
+				(lipseys, "M3B-LP-RF", "Rifle"), (sports_south, "M3B-SS-SG", "Shotgun"),
+				(sports_south, "M3B-SS-RV", "Revolver")):
+			promote(sku)
+			it = self._item(sku)
+			self.assertEqual((it.item_group, it.firearm_type, it.is_firearm, it.has_serial_no),
+				(group, group, 1, 1), sku)
+		self.assertEqual(lookup_for_item_form("M3B-LOWER")["defaults"]["item_group"], "Receiver")
+		rsr({"rsr_stock_number": "M3B-LOWER"})
+		self.assertEqual(self._item("M3B-LOWER").item_group, "Receiver")
+
 	def test_master_unreachable_still_promotes_by_the_fallback(self):
 		from ffl_integrations.rsr.promote import promote_to_item
 		with mock.patch("ffl_integrations.distributor.catalog.batch",
@@ -346,6 +376,13 @@ class FallbackGroups(_TreeCase):
 		]
 		for row, firearm, title, want in cases:
 			self.assertEqual(cm.fallback_group(row, is_firearm=firearm, title=title), want, title)
+
+	def test_a_firearm_type_with_no_group_on_the_site_files_by_its_class(self):
+		row = {"product_class": "Other Firearm"}   # no Receiver group on this site
+		self.assertEqual(cm.fallback_group(row, is_firearm=True, title="LOWER", firearm_type="Receiver"),
+			"Other Firearm")
+		self.assertEqual(cm.fallback_group({"product_class": "NFA"}, is_firearm=True, title="SBS 12GA",
+			firearm_type="Shotgun"), "NFA")
 
 
 class PlanningItems(_TreeCase):

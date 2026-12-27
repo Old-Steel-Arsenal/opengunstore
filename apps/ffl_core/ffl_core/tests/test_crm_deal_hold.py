@@ -19,6 +19,8 @@ from ffl_core.api import crm as api
 from ffl_core.api import manual_order
 from ffl_core.crm import holds
 from ffl_core.crm.item import upsert_product
+from ffl_core.crm.orders import deal_for_order
+from ffl_core.customer_profile import merge_customer
 from ffl_core.reservations import counter_holds
 from ffl_core.tests.crm_support import CLERK, MANAGER, CRMTestCase, user
 from ffl_core.tests.deal_hold_support import (
@@ -352,6 +354,27 @@ class TestCounter(DealHoldCase):
 		self.assertIn("is held for", str(caught.exception))
 		self.assertIn(f"(deal {deal})", str(caught.exception))
 		self.assertIn("A manager can release it", str(caught.exception))
+
+	def test_a_renamed_or_merged_customer_still_buys_the_gun_held_for_them(self):
+		for change in ("rename", "merge"):
+			with self.subTest(change):
+				_switches()
+				serial = self._gun()
+				deal = self._deal(serial)
+				self._held(deal, serial)
+				old = self._customer_of(deal)
+				_switches(link=0)   # the link follows whatever the switch says
+				if change == "merge":
+					kept = _customer()
+					merge_customer(old, kept)
+				else:
+					kept = manual_order.rename_customer(old, "DH Renamed " + _token())["name"]
+				self.assertNotEqual(kept, old)
+				self.assertEqual(self._customer_of(deal), kept)
+				self._invoice(serial, kept)   # no DealHoldError
+				self.assertEqual(deal_for_order(deal, kept), deal)
+				with self.assertRaises(holds.DealHoldError):
+					self._invoice(serial, _customer())
 
 	def test_the_gate_on_a_pos_invoice_and_what_passes(self):
 		serial = self._gun()

@@ -12,8 +12,7 @@ Source: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py` · 2 endpoint(s)
 
 Report web orders WooCommerce says shipped while POS still holds them open.
 
-A shipped firearm with no disposition is a missing A&D entry, and nothing
-surfaced it before — the seven such orders on 2026-08-14 were found by hand.
+A shipped firearm with no disposition is a missing A&D entry.
 
 Reports only; it never disposes anything. Which rifle went in the box is
 exactly what POS does not know in this state, and guessing it is the mistake
@@ -23,7 +22,7 @@ the whole serial-handling rework exists to stop.
 
 **Permissions:** Counter roles (manual path; the scheduler runs as Administrator).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1655`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1764`</sub>
 
 ## `retry_stuck_serial_reservations`
 
@@ -42,8 +41,6 @@ cancelled, or swapped to a different gun) nothing re-ran, and a Woo order that
 has gone ``completed`` sends no further webhook. The row then sat in the
 Pending Order queue indefinitely, quoting a reason that had stopped being
 true, and staff had no way to clear it but to re-save the serial on Woo.
-(2026-08-07: WOO-ORD-01488 was refused C2322, which WOO-ORD-01491 released
-eight minutes later; only an unrelated update two hours on unstuck it.)
 
 Whitelisted so staff can run it on demand rather than waiting out the cron —
 which also gives the aged-out orders below a manual way back in.
@@ -63,4 +60,4 @@ external store:
 
 **Permissions:** Counter roles (manual path; the scheduler runs as Administrator).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1686`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1794`</sub>

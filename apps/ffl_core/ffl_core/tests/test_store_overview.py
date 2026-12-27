@@ -541,12 +541,14 @@ class TestSalesUserPosInvoiceReport(FrappeTestCase):
 		ensure_role_grants()
 		self.assertEqual(self._rows(), once)
 		self.assertEqual(frappe.db.count("Custom DocPerm", {"parent": "POS Invoice", "role": "Sales User"}), 1)
-		self.assertEqual([r for r in once if r[0] != "Sales User"], [r for r in stock if r[0] != "Sales User"])
-		[(_, _, _, flags)] = [r for r in once if r[0] == "Sales User"]
-		[(_, _, _, before)] = [r for r in stock if r[0] == "Sales User"]
+		granted = ("Sales User", "Sales Manager")
+		self.assertEqual([r for r in once if r[0] not in granted], [r for r in stock if r[0] not in granted])
 		from ffl_core.setup.pos_compat import _PERM_FLAGS
-		changed = {f for f, a, b in zip(_PERM_FLAGS, before, flags) if a != b}
-		self.assertEqual(changed, {"report"})
+		for role in granted:
+			[(_, _, _, flags)] = [r for r in once if r[0] == role]
+			[(_, _, _, before)] = [r for r in stock if r[0] == role]
+			changed = {f for f, a, b in zip(_PERM_FLAGS, before, flags) if a != b}
+			self.assertEqual(changed, {"report"}, role)
 
 	def test_both_install_and_migrate_run_it(self):
 		for hook in ("after_install", "after_migrate"):

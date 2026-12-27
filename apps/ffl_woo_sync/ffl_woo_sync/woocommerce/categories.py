@@ -233,7 +233,7 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 		if stored and stored in terms:
 			tid, via = stored, "id"
 		elif stored:
-			issue(r, f"store category #{stored} is gone — linking again")
+			issue(r, f"store category #{stored} is gone, linking again")
 			if apply:
 				frappe.db.set_value("Catalog Category", r.slug, field, 0, update_modified=False)
 		if tid is None and not r.active:
@@ -247,7 +247,7 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 			under = [t for t in same if isinstance(parent_tid, int) and t["parent"] == parent_tid]
 			if len(under) > 1:
 				issue(r, "two store categories of this name under its parent: "
-					+ ", ".join(f"#{t['id']}" for t in under) + " — not linked")
+					+ ", ".join(f"#{t['id']}" for t in under) + ". Not linked")
 				linked[r.slug] = None
 				continue
 			if under:
@@ -255,12 +255,12 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 			elif same:
 				issue(r, "a store category of this name sits under another parent: "
 					+ ", ".join(f"#{t['id']} ({t['slug']})" for t in same)
-					+ " — not linked; give the node that store slug in the workbench to link it")
+					+ ". Not linked. To link it, give the category that store slug in the workbench")
 				linked[r.slug] = None
 				continue
 		if tid is not None and claimed.get(tid, r.slug) != r.slug:
 			issue(r, f"store category #{tid} ({terms[tid]['slug']}) is already linked to "
-				f"{claimed[tid]} — not linked")
+				f"{claimed[tid]}. Not linked")
 			linked[r.slug] = None
 			continue
 		if tid is None:
@@ -275,12 +275,12 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 				waiting.append({"category": r.slug, "path": r.path or r.node_name})
 				continue   # created by the tick after its first product is listed
 			if parent_tid is None:
-				issue(r, "its parent is not on the store — not created")
+				issue(r, "not created: its parent is not on the store")
 				continue
 			if r.slug in hold:
-				issue(r, "not created: an unlinked store category of a like name with products "
-					"sits under its parent — if it is this category, give the node its store slug "
-					"in the workbench")
+				issue(r, "not created: its parent on the store has an unlinked category of a like "
+					"name with products. If they are the same, give this category that store slug in "
+					"the workbench")
 				continue
 			act(r, "create", f"{r.node_name} under "
 				+ (_term_label(terms, parent_tid) if parent_tid != "new" else "a new parent"))
@@ -317,7 +317,7 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 		if cint(term.get("menu_order")) != cint(r.position):
 			changes["menu_order"] = cint(r.position)
 		if parent_tid is None and r.parent_slug and r.parent_slug not in retired:
-			issue(r, "its parent is not linked on the store — not moved")
+			issue(r, "not moved: its parent is not linked on the store")
 		if changes:
 			act(r, "update", _describe(terms, term, changes))
 			if apply:
@@ -335,9 +335,9 @@ def _mirror_site(site, wc, *, apply: bool, hold: set) -> dict:
 			and t["count"] and t["slug"] != _UNCATEGORIZED and _like(t["name"], r.node_name)]
 		if near:
 			twin_risk.append(r.slug)
-			issue(r, "would be created beside an unlinked store category of a like name with products: "
+			issue(r, "not created: its parent on the store has an unlinked category of a like name with products: "
 				+ ", ".join(f"#{t['id']} {t['name']} ({t['slug']}, {t['count']})" for t in near)
-				+ " — not created; if one is this category, give the node its store slug in the workbench")
+				+ ". If one is the same, give this category that store slug in the workbench")
 	if twin_risk and not apply:
 		actions[:] = [a for a in actions if not (a["action"] == "create" and a["category"] in twin_risk)]
 	if apply:
@@ -607,11 +607,7 @@ def _enqueue_recategorize(site, under=None):
 	a Settings-button Apply)."""
 	scope = "all" if under is None else hashlib.sha1(
 		",".join(sorted(set(under))).encode()).hexdigest()[:12]
-	from ffl_core.catalog_tree import legacy_job_queued
-
 	job_id = f"catalog_category_recategorize:{site}:{scope}"
-	if legacy_job_queued(job_id):
-		return
 	frappe.enqueue("ffl_woo_sync.woocommerce.categories.recategorize_site", queue="long",
 		timeout=3600, job_id=job_id, deduplicate=True, site=site, under=under, now=frappe.flags.in_test)
 

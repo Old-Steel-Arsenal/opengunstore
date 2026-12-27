@@ -37,10 +37,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
       <div class="flex min-w-0 flex-1 flex-col">
         <div class="flex h-12 shrink-0 items-center gap-1 border-b border-outline-gray-1 px-2 lg:hidden">
-          <button class="flex size-10 items-center justify-center rounded-5 hover:bg-surface-gray-2" aria-label="Menu" @click="drawer = true"><span class="lucide-menu size-5"></span></button>
+          <button class="flex size-10 items-center justify-center rounded-5 hover:bg-surface-gray-2" title="Menu" aria-label="Menu" @click="drawer = true"><span class="lucide-menu size-5"></span></button>
           <div class="min-w-0 flex-1 truncate text-base-medium">{{ boot.store }}</div>
           <button class="flex h-10 items-center gap-1.5 whitespace-nowrap rounded-5 px-2 text-sm text-ink-gray-7 hover:bg-surface-gray-2" @click="openOldCrm(route)"><span class="lucide-undo-2 size-4"></span>Old CRM</button>
-          <button class="flex size-10 items-center justify-center rounded-5 hover:bg-surface-gray-2" aria-label="Search" @click="search = true"><span class="lucide-search size-5"></span></button>
+          <button class="flex size-10 items-center justify-center rounded-5 hover:bg-surface-gray-2" title="Search" aria-label="Search" @click="search = true"><span class="lucide-search size-5"></span></button>
         </div>
         <main class="min-h-0 flex-1 overflow-hidden"><router-view :key="route.name ? route.path : undefined" /></main>
       </div>

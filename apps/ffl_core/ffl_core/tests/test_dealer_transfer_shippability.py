@@ -212,7 +212,7 @@ class RequireValidFflIsAThinWrapper(DealerTransferShippabilityFixtures):
 	def test_expired_record_keeps_its_own_title(self):
 		entry = self._throw_of(self._atf("E", expiry_days=-1))
 		self.assertEqual(entry["title"], "Destination FFL Expired")
-		self.assertIn("unexpired", entry["message"])
+		self.assertIn("is expired or has no expiration date", entry["message"])
 
 	def test_addressless_record_keeps_its_own_title(self):
 		entry = self._throw_of(self._atf("A", has_address=False))

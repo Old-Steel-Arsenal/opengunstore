@@ -63,8 +63,8 @@ class ShipStationConfig(RedactedRepr):
 		if base_url.startswith("http://") and not re.match(
 				r"^http://(localhost|127\.\d+\.\d+\.\d+)([:/]|$)", base_url):
 			raise ShipStationConfigError(
-				"ShipStation Settings: Base URL Override must use HTTPS — the "
-				"API key would otherwise be sent in plaintext.")
+				"ShipStation Settings: Base URL Override must use HTTPS, or the API key is sent in plain "
+				"text.")
 		return cls(
 			api_key=api_key,
 			base_url=base_url,

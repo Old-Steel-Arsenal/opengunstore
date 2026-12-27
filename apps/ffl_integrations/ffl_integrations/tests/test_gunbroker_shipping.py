@@ -24,9 +24,11 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
-from ffl_integrations.gunbroker import shipping
+from ffl_integrations.gunbroker import fulfillment, shipping
 from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE
+from ffl_integrations.tests.test_gunbroker_model_accounting import _BookedCase
 
 
 class _ShippingCase(FrappeTestCase):
@@ -492,3 +494,84 @@ class TestFetchLabel(_ShippingCase):
 		self._patch_object(shipping, "safe_log_error")
 		self.assertEqual(shipping._fetch_label(self._order(tracking_number="879")),
 			("879", "fedex", ""))
+
+
+# ---------------------------------------------------------------------------
+# A label voided and bought again after GunBroker was told (real documents)
+# ---------------------------------------------------------------------------
+
+class TestALabelReplacedAfterItsTrackingWasSent(_BookedCase):
+	def setUp(self):
+		super().setUp()
+		self.labels = [{"tracking_number": "1ZOLD", "carrier_code": "ups", "shipment": "se-777"}]
+		self.shipstation = MagicMock()
+		self.shipstation.labels_for_shipment.side_effect = \
+			lambda key: [l for l in self.labels if l["shipment"] == key]
+		self.shipstation.labels_for_tracking.side_effect = \
+			lambda key: [l for l in self.labels if l["tracking_number"] == key]
+		self._start(patch("ffl_integrations.shipstation.client.ShipStationClient.from_settings",
+			return_value=self.shipstation))
+		self.sent: list[str] = []
+		gunbroker = MagicMock()
+		gunbroker.set_order_shipping.side_effect = lambda _id, tracking, _c: self.sent.append(tracking)
+		gunbroker.get_order.side_effect = \
+			lambda _id: fx.order_detail(tracking=self.sent[-1], carrier=2, status=5)
+		self._start(patch.object(shipping.GunBrokerClient, "from_settings", return_value=gunbroker))
+		self._start(patch.object(shipping, "safe_commit"))
+		gun = self.stock("GBT-GUN", item=SINGLE)
+		self.order = self.paid_order(qty=1, sku=f"{SINGLE}::{gun}")
+		self.dispose(self.order)
+		self.order.reload()
+
+	def shipped(self):
+		frappe.db.set_value("Sales Invoice", self.order.sales_invoice,
+			{"shipstation_order_id": "se-777", "shipstation_status": "Pending"})
+		shipping._run_tracking_writeback()
+		self.assertEqual(self.sent, ["1ZOLD"])
+
+	def replace_label(self, shipment="se-777"):
+		self.labels[:] = [{"tracking_number": "1ZNEW", "carrier_code": "ups", "shipment": shipment}]
+
+	def test_the_next_round_sends_the_new_number(self):
+		self.shipped()
+		self.replace_label()
+		shipping._run_tracking_writeback()
+		self.assertEqual(self.sent, ["1ZOLD", "1ZNEW"])
+		self.order.reload()
+		self.assertEqual(self.order.tracking_number, "1ZNEW")
+		self.assertTrue(self.order.tracking_pushed_at)
+		shipping._run_tracking_writeback()
+		self.assertEqual(len(self.sent), 2)
+
+	def test_a_second_live_label_on_the_shipment_changes_nothing(self):
+		self.shipped()
+		self.labels.insert(0, {"tracking_number": "1ZTWO", "carrier_code": "ups",
+			"shipment": "se-777"})
+		shipping._run_tracking_writeback()
+		self.assertEqual(self.sent, ["1ZOLD"])
+
+	def test_a_voided_label_with_nothing_bought_in_its_place_waits(self):
+		self.shipped()
+		self.labels.clear()
+		shipping._run_tracking_writeback()
+		self.order.reload()
+		self.assertTrue(self.order.tracking_pushed_at)
+		self.assertEqual(self.sent, ["1ZOLD"])
+
+	def test_an_old_order_is_not_looked_up_again(self):
+		self.shipped()
+		self.replace_label()
+		frappe.db.set_value("GunBroker Order", self.order.name, "tracking_pushed_at",
+			frappe.utils.add_days(frappe.utils.now_datetime(), -4))
+		self.shipstation.labels_for_shipment.reset_mock()
+		shipping._run_tracking_writeback()
+		self.shipstation.labels_for_shipment.assert_not_called()
+
+	def test_a_hand_entered_number_can_be_replaced_once_its_label_is_voided(self):
+		self.labels[0]["shipment"] = "made-by-hand"
+		fulfillment.enter_gb_tracking(self.order.name, "1ZOLD")
+		with self.assertRaises(frappe.ValidationError):  # its label is still live
+			fulfillment.enter_gb_tracking(self.order.name, "1ZNEW")
+		self.replace_label("made-by-hand")
+		self.assertTrue(fulfillment.enter_gb_tracking(self.order.name, "1ZNEW")["ok"])
+		self.assertEqual(self.sent, ["1ZOLD", "1ZNEW"])

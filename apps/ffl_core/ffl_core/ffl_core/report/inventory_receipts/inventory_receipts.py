@@ -87,8 +87,7 @@ _RETURN_VOUCHERS = {"Sales Invoice", "POS Invoice", "Delivery Note"}
 # (importer._create_stock_receipt) — that is a missing cost, not a penny gun.
 _ZERO_COST_CEILING = 0.01
 
-# Flag labels — human-readable so the CSV export needs no legend; the .js maps
-# them to symbols on screen.
+# Flag labels, readable as they are in the CSV export; the .js colours them on screen.
 FLAG_NO_COST, FLAG_NO_AD = "No cost", "No A&D"
 
 
@@ -120,7 +119,7 @@ def _validate(filters) -> None:
 		value = (str(filters.get(key) or "")).strip()
 		filters[key] = value
 		if value and value not in allowed:
-			frappe.throw(_("Unknown {0} {1} — use one of: {2} (or leave it empty).").format(
+			frappe.throw(_("Unknown {0} {1}. Use one of these, or leave it empty: {2}.").format(
 				key, value, ", ".join(allowed)))
 
 
@@ -481,12 +480,12 @@ def _detail_columns():
 		{"label": _("Source"), "fieldname": "source", "fieldtype": "Data", "width": 160},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 95},
 		{"label": _("Description"), "fieldname": "item_name", "fieldtype": "Data", "width": 190},
-		{"label": _("Serial"), "fieldname": "serial_no", "fieldtype": "Link", "options": "Serial No", "width": 125},
+		{"label": _("Serial"), "fieldname": "serial_no", "fieldtype": "Link", "options": "Serial No", "width": 125, "align": "left"},
 		# Int, not Float: stock UOM here is always Nos, and Float ignores a column
 		# precision of 0 on screen (renders 46.000).
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Int", "width": 55},
 		{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 110},
-		{"label": _("Flags"), "fieldname": "flags", "fieldtype": "Data", "width": 85},
+		{"label": _("Flags"), "fieldname": "flags", "fieldtype": "Data", "width": 130, "align": "left"},
 		{"label": _("Unit Cost"), "fieldname": "rate", "fieldtype": "Currency", "width": 100},
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 150, "hidden": 1},
 		{"label": _("A&D"), "fieldname": "acquisition", "fieldtype": "Link", "options": "FFL Acquisition",
@@ -649,7 +648,7 @@ def _cards(units, unsettled=()):
 	no_cost = sum(1 for u in units if FLAG_NO_COST in u["flags"])
 	no_ad = sum(1 for u in units if FLAG_NO_AD in u["flags"])
 	return [
-		report_cards.card(sum(flt(u["cost"]) for u in units), _("Cost Received"), "Currency", "Blue"),
+		report_cards.card(sum(flt(u["cost"]) for u in units), _("Cost Received"), "Currency", "Grey"),
 		report_cards.card(int(firearms), _("Firearms (units)"), None, "Grey"),
 		report_cards.card(cost_of(AMMUNITION), _("Ammunition"), "Currency", "Grey"),
 		report_cards.card(cost_of(ACCESSORY), _("Accessories"), "Currency", "Grey"),
@@ -660,22 +659,17 @@ def _cards(units, unsettled=()):
 
 
 def _message(view, data, filters, unsettled=()) -> str:
+	lines = []
 	if not data:
-		body = _("Nothing entered stock in {0}–{1} for these filters. Widen the dates, clear "
-			"Category / Type, or tick Include transfers / custody.").format(
-			filters.get("from_date") or "", filters.get("to_date") or "")
-	else:
-		body = {
-			"Summary": _("Cost by category and how it came in. Receipts = distinct documents."),
-			"Units": _("One row per unit (per serial for firearms) — the CSV / export grain."),
-		}.get(view, _("One row per receipt; ▸ opens its lines, and a line's serials. "
-			"Internal transfers and customer-custody guns are hidden unless included."))
-	html = f'<span class="text-muted">{body}</span>'
-	if unsettled:
-		# A private seller's receipt whose seller payment does not match it (cash_drawer.unsettled_seller_receipts):
-		# negative = the seller is still owed, positive = paid but the receipt is cancelled.
-		html += '<div class="text-danger">{0} {1}</div>'.format(
-			_("Seller not settled (receipt: amount):"),
-			", ".join(f"{frappe.utils.escape_html(r.name)}{_(' (cancelled)') if r.docstatus == 2 else ''}: {flt(r.left):,.2f}"
-				for r in unsettled))
-	return html
+		lines.append('<div class="text-muted">{0}</div>'.format(
+			_("Nothing was received from {0} to {1} with these filters.").format(
+				filters.get("from_date") or "", filters.get("to_date") or "")))
+	# A private seller's receipt whose seller payment does not match it (cash_drawer.unsettled_seller_receipts):
+	# negative = the seller is still owed, positive = paid but the receipt is cancelled.
+	for r in unsettled:
+		text = _("{0}: {1} is still owed {2}.") if flt(r.left) < 0 else _("{0}: {1} was paid {2} more than the receipt.")
+		if flt(r.left) > 0 and r.docstatus == 2:
+			text = _("{0} is cancelled, but {1} was paid {2}.")
+		lines.append('<div class="text-danger">{0}</div>'.format(frappe.utils.escape_html(text.format(
+			r.name, r.customer or _("the seller"), frappe.format_value(abs(flt(r.left)), {"fieldtype": "Currency"})))))
+	return "".join(lines)

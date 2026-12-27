@@ -263,7 +263,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
                    return_value={"sku": "SG551::415635", "status": "publish"}), \
              answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
-            sync.relist_serial("415635", client=client, attr_ids={}, _retries=0)
+            sync.push_serial("415635", client=client, attr_ids={}, _retries=0, _relist=True)
         client.update_product.assert_called_once()
         self.assertEqual(mock_sv.call_args[0][2]["woo_delisted"], 0)
 
@@ -286,7 +286,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
 
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value"):
-            result = sync.relist_serial("415635", client=client, attr_ids={}, _retries=0)
+            result = sync.push_serial("415635", client=client, attr_ids={}, _retries=0, _relist=True)
         self.assertEqual(result.get("skipped"), "unpriced")
         published = [c for c in client.update_product.call_args_list
                      if c.args[1].get("status") == "publish"]

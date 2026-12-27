@@ -156,8 +156,8 @@ def guard_negative_ticket(doc, method: str | None = None) -> None:
 	paid = [p for p in doc.get("payments") or [] if flt(p.amount)]
 	if paid:
 		frappe.throw(_(
-			"This sale's trade-ins come to more than what the customer buys: the store pays the customer {0}, so "
-			"no payment is taken. Set every payment amount to 0 ({1}).").format(
+			"The trade-ins are worth more than the sale, so the store pays the customer {0}. Set every "
+			"payment amount to 0 ({1}).").format(
 				frappe.format_value(owed, {"fieldtype": "Currency"}), ", ".join(p.mode_of_payment for p in paid)),
 			title=_("The store pays the customer"))
 	pay_by = doc.get("ffl_trade_in_payout_method")
@@ -168,7 +168,7 @@ def guard_negative_ticket(doc, method: str | None = None) -> None:
 	reference = (doc.get("ffl_trade_in_payout_reference") or "").strip()
 	doc.ffl_trade_in_payout_reference = reference or None
 	if pay_by != "Cash" and not reference:
-		frappe.throw(_("A {0} payment needs its reference: the check number, the Zelle confirmation or the ACH "
+		frappe.throw(_("Enter the reference of the {0} payment: the check number, the Zelle confirmation or the ACH "
 			"reference.").format(pay_by), title=_("The store pays the customer"))
 	from ffl_core.acquisition import INDIVIDUAL_SOURCES
 	for row in doc.get("items") or []:

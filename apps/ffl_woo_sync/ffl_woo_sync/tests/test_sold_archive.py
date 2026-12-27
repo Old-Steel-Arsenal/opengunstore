@@ -30,6 +30,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import mapping, sync
 
 _FAKE_NOW = "2026-07-18 09:30:00"
@@ -108,11 +109,6 @@ class TestRouteSerialExit(FrappeTestCase):
     def test_inactive_routes_to_delist(self):
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="Inactive"):
             self.assertEqual(sync.route_serial_exit("SN-4"), sync.EXIT_DELIST)
-
-    def test_retail_is_the_default_site(self):
-        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
-                status="Delivered", woo_delisted=0)):
-            self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_ARCHIVE)
 
     def test_already_drafted_serial_is_skipped_not_archived(self):
         """A deliberately drafted page stays draft + 301.
@@ -966,9 +962,18 @@ class TestCounterSaleRouting(_PatchClock):
         delist.assert_called_once_with("SN-COUNTER", site="retail")
         arch.assert_not_called()
 
-    def test_reserved_gun_still_delists(self):
+    def test_a_gun_on_our_own_web_order_keeps_its_page_at_stock_zero(self):
+        """Drafted, its buyer's link is a 404, and the sale then finds the page already
+        delisted and never makes it the SOLD page."""
+        arch, delist, push = self._run(status="Active", warehouse="Stores - FT",
+                                       woo_reserved=1)
+        push.assert_called_once_with("SN-COUNTER", site="retail", pos_fields_only=True)
+        delist.assert_not_called()
+        arch.assert_not_called()
+
+    def test_a_gun_gunbroker_holds_still_delists(self):
         arch, delist, _push = self._run(status="Active", warehouse="Stores - FT",
-                                        woo_reserved=1)
+                                        gb_reserved=1)
         delist.assert_called_once_with("SN-COUNTER", site="retail")
         arch.assert_not_called()
 
@@ -1257,11 +1262,6 @@ class TestReconcileArmsCoverConsumed(Pass3ArmsHelpers):
         filters = self._arm(mock_ga, archive=True).kwargs.get("filters") or {}
         self.assertEqual(filters.get("status"), ["in", list(sync.SOLD_STATUS)])
 
-    def test_delist_arm_excludes_both_sold_statuses(self):
-        _c, mock_ga, _arch, _del, _sv = self._run()
-        filters = self._arm(mock_ga, archive=False).kwargs.get("filters") or {}
-        self.assertEqual(filters.get("status"), ["not in", list(sync.SOLD_STATUS)])
-
     def test_a_consumed_serial_matches_archive_and_not_delist(self):
         """The property that was broken in prod, asserted against the queries'
         real filters rather than their literals."""
@@ -1276,3 +1276,109 @@ class TestReconcileArmsCoverConsumed(Pass3ArmsHelpers):
         self.assertFalse(_matches(web_sold, delist_call.kwargs.get("filters"),
                                   delist_call.kwargs.get("or_filters")),
                          "and must NOT be drafted by the delist arm")
+
+
+class TestAWebOrdersGunKeepsItsPageUntilItIsSold(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.gun = self.make_gun(self.make_item("PICKUP", "Rifle"))
+        self.page = self.list_gun(self.gun, stock_quantity=0)
+        frappe.db.set_value("Serial No", self.gun, {"woo_reserved": 1, "woo_order": "WOO-PICKUP"})
+
+    def test_the_pickup_ticket_leaves_it_up_and_the_sale_makes_it_the_sold_page(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        tasks.sync_serial_listing_task(self.gun)  # the draft pickup ticket was saved
+        self.assertEqual(self.shown(self.page), ("publish", 0))
+
+        frappe.db.set_value("Serial No", self.gun, {"status": "Delivered", "warehouse": "",
+            "woo_reserved": 0, "woo_order": ""})
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page), ("publish", 0))
+        self.assertEqual(frappe.db.get_value("Serial No", self.gun, ["woo_sold_archived", "woo_delisted"]), (1, 0))
+
+    def test_one_gunbroker_holds_as_well_goes_down(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        frappe.db.set_value("Serial No", self.gun, {"gb_reserved": 1, "gb_order": "GB-1"})
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+
+    def test_one_staff_hid_in_wp_admin_stays_hidden(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        self.store.products[self.page]["status"] = "draft"
+        tasks.sync_serial_listing_task(self.gun)  # the pickup ticket was saved
+        self.assertEqual(self.shown(self.page)[0], "draft")
+
+        frappe.db.set_value("Serial No", self.gun, {"status": "Delivered", "warehouse": "",
+            "woo_reserved": 0, "woo_order": ""})
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page)[0], "draft")
+
+    def test_one_staff_hid_stays_hidden(self):
+        from ffl_woo_sync.woocommerce import tasks
+        from ffl_woo_sync.woocommerce.client_api import delist_serial_now
+
+        delist_serial_now(self.gun)
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+
+
+class TestAFailedExitIsRetriedWithinMinutes(StoreCase):
+    """The gun's own job gives up after a few seconds; reconcile runs daily by default, or
+    never. ``retire_departed_guns`` finishes what an outage left on sale."""
+
+    def setUp(self):
+        super().setUp()
+        frappe.db.set_single_value("WooCommerce Settings", {"auto_sync_enabled": 1,
+            "reconcile_frequency": "Disabled"})
+        self.requests = []
+        self.down = False
+
+        def on_request(method, path, params, body):
+            self.requests.append((method, path))
+            return (503, {"message": "maintenance"}) if self.down else None
+        self.store.on_request = on_request
+
+    def _gun(self, name, **fields):
+        serial = self.make_gun(self.make_item(name, "Rifle"), name)
+        pid = self.list_gun(serial)
+        frappe.db.set_value("Serial No", serial, fields)
+        return serial, pid
+
+    def test_guns_sold_or_gone_during_an_outage_come_off_when_the_store_is_back(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        sold, sold_pid = self._gun("SOLD", status="Delivered")
+        away, away_pid = self._gun("AWAY", consigned_out=1)
+        shelf, shelf_pid = self._gun("SHELF")
+        self.down = True
+        with patch("frappe.log_error"):
+            for serial in (sold, away):
+                tasks.sync_serial_listing_task(serial)
+        tasks.retire_departed_guns()
+        self.assertEqual([self.shown(p) for p in (sold_pid, away_pid)], [("publish", 1)] * 2)
+
+        self.down = False
+        tasks.retire_departed_guns()
+        self.assertEqual(self.shown(sold_pid), ("publish", 0))
+        self.assertEqual(self.shown(away_pid), ("draft", 0))
+        self.assertEqual(self.shown(shelf_pid), ("publish", 1))
+
+        self.requests.clear()
+        tasks.retire_departed_guns()
+        mine = [f"products/{p}" for p in (sold_pid, away_pid, shelf_pid)]
+        self.assertEqual([r for r in self.requests if r[1] in mine], [], "nothing pending, nothing asked")
+
+    def test_enable_sync_off_stops_it(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        _serial, pid = self._gun("SOLD", status="Delivered")
+        frappe.db.set_single_value("WooCommerce Settings", "auto_sync_enabled", 0)
+        tasks.retire_departed_guns()
+        self.assertEqual((self.requests, self.shown(pid)), ([], ("publish", 1)))
+
+    def test_it_runs_every_fifteen_minutes(self):
+        self.assertIn("ffl_woo_sync.woocommerce.tasks.retire_departed_guns",
+            frappe.get_hooks("scheduler_events", app_name="ffl_woo_sync")["cron"]["*/15 * * * *"])

@@ -33,9 +33,9 @@ If you untick the box after adding lines, those lines become ordinary purchases 
 ## 2. Run the transfer at the register
 
 1. At the register, pick the customer collecting the gun.
-2. Click the purple **Transfer (4473)** button on the cart, above **Checkout**. The cart can be empty.
+2. Click **Transfer (4473)** on the cart, above **Checkout**. The cart can be empty. Items already in it go on the transfer ticket. Finish the sale of a store gun first.
 3. In the **Customer Transfer (4473)** dialog, scan or type the serial of each gun and press ++enter++ after each one. Typing a few characters filters the in-stock list.
-4. Check the list under the box. Click ✕ to remove a gun added by mistake.
+4. Check the list under the box. A price beside a gun usually means the store owns it. Click **Remove** on a gun that is not the customer's, because a transfer gives it away at $0.
 5. Check **Transfer Fee (per firearm)**. It starts at the store's default and you can change it for this ticket.
 6. Click **Open FastBound**. In Paper 4473 Mode the button reads **Start Transfer**.
 7. Complete the 4473 and the background check, in FastBound or on paper. See [Form 4473 and NICS](../compliance/4473.md).
@@ -64,7 +64,7 @@ Both values are in [FFL Settings](../admin/ffl-settings.md), on the **Compliance
 
 ## Guns waiting to be collected
 
-The **Waiting on pickup** card on the [Dashboard](../start/dashboard.md) shows the four guns that have waited longest, and turns a gun amber past 21 days. **View all** on the card, or **Transfer pickups** in the sidebar's **Compliance** group, opens the whole **Pending Transfer Pickups** report. [Daily checks](../compliance/daily-checks.md) explains how to work it.
+The **Transfers waiting on pickup** card on the [Dashboard](../start/dashboard.md) shows the four guns that have waited longest, with the days in orange past 21. **View all** on the card, or **Transfer pickups** in the sidebar's **Compliance** group, opens the whole **Pending Transfer Pickups** report. [Daily checks](../compliance/daily-checks.md) explains how to work it.
 
 A gun drops off the list the moment it leaves stock.
 
@@ -77,6 +77,7 @@ A transfer ticket sends the same NICS notifications as a sale: Proceed, Delayed 
 | You see | Fix |
 |---|---|
 | **No firearms in stock** | Receive the customer's gun first, on Receive Goods with **FFL Transfer (customer's gun)** ticked |
-| **Not for dealer transfers** | The customer is an FFL dealer. A counter transfer is for individuals. Handle a dealer shipment through the bound book disposition |
-| **Customer required** | Pick the customer, then click **Transfer (4473)** |
-| The serial is not found, or the gun is missing from the list | Check the serial, and that the gun was received. A gun already on this order is not offered twice |
+| **Gun for sale in the cart** | Finish or remove that sale, then start the transfer |
+| **Another customer's gun** | The gun was received for someone else. Check the serial and the customer, or ask a manager |
+| **Not for dealer transfers** | The customer is an FFL dealer. Handle a dealer shipment through the bound book disposition |
+| **No gun in stock with serial …** | Check the serial, and that the gun was received |

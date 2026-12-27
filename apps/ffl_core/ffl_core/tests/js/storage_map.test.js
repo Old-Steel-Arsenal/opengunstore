@@ -7,8 +7,9 @@ const assert = require('node:assert');
 const {
 	stgBuildIndex, stgResolveLocation, stgCellState, stgCellTitle, stgZoneSummary, stgSearchMap,
 	stgScanPlan, stgPushSession, stgMarkUndone, stgCanUndo, stgValidateZone, stgValidateSides, stgPreviewLabels, stgZonePreviewText,
-	stgFilterRows, stgNeedsAttention,
+	stgFilterRows, stgNeedsAttention, StorageMapApp,
 } = require('../../ffl_core/page/storage_map/storage_map.js');
+const { openDesk, node, tick } = require('./desk_page_harness.js');
 
 const gun = (serial, item) => ({ serial, item_name: item });
 const ZONES = [
@@ -131,8 +132,8 @@ test('the Not placed badge adds up everything that still needs a place or a word
 test('the New Zone preview shows real labels, an example while the name is empty, one name for Open', () => {
 	assert.strictEqual(stgZonePreviewText('A', 'Slots', 30), 'A1, A2, A3 … A30 (sides follow the shape on the map)');
 	assert.strictEqual(stgZonePreviewText('B', 'Slots', 2, 1), 'B1, B2');
-	assert.strictEqual(stgZonePreviewText('', 'Slots', 30), 'e.g. A + 30 → A1 … A30');
-	assert.strictEqual(stgZonePreviewText('  ', 'Slots', 5), 'e.g. A + 30 → A1 … A30');
+	assert.strictEqual(stgZonePreviewText('', 'Slots', 30), 'e.g. zone A with 30 slots: A1 to A30');
+	assert.strictEqual(stgZonePreviewText('  ', 'Slots', 5), 'e.g. zone A with 30 slots: A1 to A30');
 	assert.strictEqual(stgZonePreviewText('Rack 1', 'Open', 30), 'Rack 1');
 	assert.strictEqual(stgZonePreviewText('', 'Open'), 'e.g. Rack 1');
 	assert.strictEqual(stgZonePreviewText('A', 'Slots', 0), '');
@@ -443,4 +444,48 @@ test('a plan name and size are checked, and shrinking cannot strand a shape outs
 	assert.strictEqual(P.stgpCheckPlan({ plan_name: 'A', width: 50, height: 40 }, shapes), '');
 	// a 50 ft wall cannot stay on a 30 × 30 plan even though its centre is inside
 	assert.match(P.stgpCheckPlan({ plan_name: 'A', width: 30, height: 30 }, [{ x: 15, y: 1, w: 50, h: 0.5 }]), /longer than the plan/);
+});
+
+// The Move tab with the server answering by hand. frappe.call gives back jQuery's promise, which has only then().
+function moveTab() {
+	const desk = openDesk();
+	const jq = (p) => ({ then: (ok, fail) => jq(p.then(ok, fail)) });
+	const call = globalThis.frappe.call;
+	globalThis.frappe.call = (opts) => jq(call(opts));
+	globalThis.frappe.datetime.now_time = () => '10:00:00';
+	const app = Object.create(StorageMapApp.prototype);
+	Object.assign(app, { $tab: node(), $scan: node(), $feedback: node(), session: [], focused: 0 });
+	app.$scan.focus = () => { app.focused += 1; };
+	return { app, desk, said: () => app.$feedback.text(), answer: () => desk.take(/scan_move$/) };
+}
+
+test('a scan is answered on screen and leaves the cursor in the scan box, saved or not', async () => {
+	for (const silent of [false, true]) {
+		const { app, said, answer } = moveTab();
+		app.doMove('A5', 'CODE1', null);
+		await answer().reply({ result: 'item', message: 'CODE1 placed in A5', move: 'M1' });
+		assert.strictEqual(said(), 'CODE1 placed in A5');
+		assert.strictEqual(app.focused, 1);
+		app.doMove('A5', 'CODE2', null);
+		await answer().fail(silent);
+		assert.strictEqual(said(), 'CODE2 was not saved. Scan it again.');
+		assert.strictEqual(app.focused, 2);
+		assert.strictEqual(app.session.length, 1);
+	}
+});
+
+test('the question where an item comes from gives the scan box back when it closes', async () => {
+	const { app, desk, said, answer } = moveTab();
+	app.doMove('A5', 'CODE1', null);
+	await answer().reply({ result: 'choose', message: 'In two places', options: [{ location: 'B1', label: 'B1', qty: 2 }] });
+	assert.strictEqual(app.focused, 0, 'the question is on screen');
+	const { config } = desk.dialogs.pop();
+	config.on_hide();   // closed without an answer
+	assert.strictEqual(app.focused, 1);
+	config.primary_action({ from_location: 'B1' });
+	const move = answer();
+	assert.strictEqual(move.args.from_location, 'B1');
+	await move.reply({ result: 'item', message: 'CODE1 placed in A5', move: 'M1' });
+	assert.strictEqual(said(), 'CODE1 placed in A5');
+	assert.strictEqual(app.focused, 2);
 });

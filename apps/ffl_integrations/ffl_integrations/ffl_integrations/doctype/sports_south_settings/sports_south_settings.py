@@ -14,7 +14,8 @@ class SportsSouthSettings(Document):
 		if self.ordering_enabled:
 			for key, label in (("ship_via_ground", "Ground ship code"), ("ship_via_2day", "2-Day Air ship code")):
 				if not (self.get(key) or "").strip():
-					frappe.msgprint(_("{0} is empty — placement fails until it is set (Ground Premium = G, 2-Day Air = 2).").format(label),
+					frappe.msgprint(_("{0} is empty. Orders cannot be placed until it is set (Ground "
+						"Premium = G, 2-Day Air = 2).").format(label),
 						indicator="orange")
 			if self.auto_email_ffl and not (self.fulfillment_email or "").strip():
 				frappe.msgprint(_("Automatic FFL emails need a Sports South fulfillment email address."),

@@ -724,16 +724,43 @@ class Register(_Base):
 		self.assertEqual(frappe.db.get_value(gunsmith.DOCTYPE, job.name, "status"), "Picked Up")
 		self.assertEqual(gunsmith.deposit_held(job.name), 0)
 
-	def test_a_bill_cut_below_the_release_is_refused(self):
-		"""Complete sized the release to the bill; cutting the charges in the cart afterwards
-		would ring a negative pick-up: ERPNext refuses a negative non-return ticket."""
-		job = _job(self.cust)
-		_pay(_payment(job, 100))
-		inv = frappe.get_doc("POS Invoice", gunsmith.complete_work(job.name, "Done.",
-			frappe.as_json([{"item_code": LABOR_ITEM, "qty": 1, "rate": 150}]))["pos_invoice"])
-		inv.items[0].rate = inv.items[0].price_list_rate = 60
-		with self.assertRaises(frappe.ValidationError):
-			inv.save()
+	def test_a_bill_changed_at_the_register_moves_the_release(self):
+		"""The deposit comes off up to the bill as it stands at checkout: a part lowered leaves the rest held for its
+		refund, a part added is paid from what is still held."""
+		def pick_up(deposit):
+			job = _job(self.cust)
+			_pay(_payment(job, deposit))
+			return job, frappe.get_doc("POS Invoice", gunsmith.complete_work(job.name, "Done.",
+				frappe.as_json([{"item_code": "_Test GW Part", "qty": 1, "rate": 100}]))["pos_invoice"])
+
+		def figures(inv):
+			release = next(r.amount for r in inv.items if r.item_code == DEPOSIT_ITEM)
+			return flt(inv.total_taxes_and_charges), flt(release), flt(inv.grand_total)
+
+		job, inv = pick_up(106)
+		self.assertEqual(figures(inv), (6, -106, 0))
+		inv.items[0].rate = inv.items[0].price_list_rate = 80
+		inv.save()
+		self.assertEqual(figures(inv), (4.8, -84.8, 0))
+		_pay(inv.name)
+		self.assertEqual(gunsmith.deposit_held(job.name), 21.2)
+		self.assertEqual(gunsmith.refund_deposit(job.name)["amount"], 21.2)
+
+		job, inv = pick_up(200)
+		self.assertEqual(figures(inv), (6, -106, 0))
+		inv.append("items", {"item_code": "_Test GW Part", "qty": 1, "rate": 50})
+		inv.save()
+		self.assertEqual(figures(inv), (9, -159, 0))
+		for r in inv.items:
+			if r.item_code != DEPOSIT_ITEM:
+				r.rate = r.price_list_rate = 0
+		inv.save()
+		self.assertEqual(figures(inv), (0, 0, 0))
+		inv.items[0].rate = inv.items[0].price_list_rate = 150
+		inv.save()
+		self.assertEqual(figures(inv), (9, -159, 0))
+		_pay(inv.name)
+		self.assertEqual(gunsmith.deposit_held(job.name), 41)
 
 	def test_a_closed_job_holding_money_is_listed_for_its_refund(self):
 		job = _job(self.cust)
@@ -878,6 +905,62 @@ class BoundBook(_Base):
 		job.reload()
 		disp = frappe.get_doc("FFL Disposition", job.disposition)
 		self.assertEqual((disp.docstatus, disp.disposition_type, disp.customer), (1, "Gunsmithing", self.cust.name))
+		self.assertNotEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
+
+	def test_a_gun_already_transferred_out_leaves_the_book_once(self):
+		"""The owner sold it while it was here and a manager put it on the buyer's 4473."""
+		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D1234568")
+		buyer = _customer().name
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Retail Sale", "company": COMPANY, "customer": buyer,
+			"item": frappe.db.get_value("Serial No", job.serial_number, "item_code"), "serial": job.serial_number,
+			"form_4473_status": "Completed", "nics_status": "Proceed", "manual_override": 1,
+			"override_reason": "sold to the buyer"}).insert(ignore_permissions=True).submit()
+		_ready(job)
+		self.assertTrue(gunsmith.open_pickup(job.name)["picked_up"])
+		job.reload()
+		self.assertEqual(job.status, "Picked Up")
+		self.assertEqual(frappe.get_all("FFL Disposition", {"serial": job.serial_number, "docstatus": 1},
+			pluck="customer"), [buyer])
+
+	def test_a_gun_back_from_another_licensee_leaves_the_book_at_pickup(self):
+		"""Sent out for finishing and received back during the job: two stays, and pick-up closes the second."""
+		from ffl_core.acquisition import _existing
+		from ffl_core.api.receive_goods import create_receive
+		from ffl_integrations.tests.site_fixtures import ensure_ffl_supplier
+
+		finisher = _uniq("Finisher")
+		ensure_ffl_supplier(finisher, ffl_number="9-99-999-99-9X-99962")
+		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D1234569")
+		item, serial = frappe.db.get_value("Serial No", job.serial_number, "item_code"), job.serial_number
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Gunsmithing", "company": COMPANY, "item": item, "serial": serial,
+			"notes": "To the finisher"}).insert(ignore_permissions=True).submit()
+		create_receive({"supplier": finisher, "source": "Other", "acquisition_type": "Gunsmithing", "is_ffl_transfer": 1,
+			"transfer_for_customer": self.cust.name, "items": [{"item_code": item, "qty": 1, "rate": 0, "serials": [serial],
+				"manufacturer": "Colt", "model_name": "1911", "firearm_type": "Pistol", "caliber": ".45 ACP"}]})
+		self.assertTrue(_existing(item, serial), "back in the book")
+		_ready(job)
+		self.assertTrue(gunsmith.open_pickup(job.name)["picked_up"])
+		job.reload()
+		self.assertEqual(frappe.db.get_value("FFL Disposition", job.disposition, "customer"), self.cust.name)
+		self.assertIsNone(_existing(item, serial))
+		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_logged_antique_leaves_stock_at_pickup(self):
+		"""An antique has no acquisition in the book: that is not a gun already gone."""
+		token = frappe.generate_hash(length=8).upper()
+		frappe.get_doc({"doctype": "Item", "item_code": f"_T-GW-OLD-{token}", "item_name": "Rolling Block",
+			"item_group": "All Item Groups", "stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1,
+			"is_firearm": 1, "is_antique": 1, "firearm_type": "Rifle"}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Serial No", "serial_no": f"OLD{token}", "item_code": f"_T-GW-OLD-{token}",
+			"company": COMPANY}).insert(ignore_permissions=True)
+		job = _job(self.cust, serial_number=f"OLD{token}", firearm_type="Rifle", log_in_bound_book=1,
+			id_type="Driver License", id_number="D1234570")
+		self.assertFalse(frappe.db.exists("FFL Acquisition", {"serial": job.serial_number}))
+		self.assertEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
+		_ready(job)
+		gunsmith.open_pickup(job.name)
 		self.assertNotEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
 
 	def test_the_bound_book_takes_the_address_on_the_job(self):

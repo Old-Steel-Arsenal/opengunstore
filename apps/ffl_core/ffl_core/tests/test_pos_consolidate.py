@@ -499,6 +499,53 @@ class ConsolidateRetryReadsAfresh(ShiftFixtures):
 		self.assertEqual((si.docstatus, si.total_taxes_and_charges), (1, 8.25))
 
 
+class MergeOfAnUntaxedTicket(ShiftFixtures):
+	"""A ticket with no tax on it (a web pickup WooCommerce collected none for) merges without any, though the
+	register's own template taxes a sale."""
+
+	def setUp(self):
+		super().setUp()
+		template = frappe.get_doc({"doctype": "Sales Taxes and Charges Template", "company": self.company,
+			"title": f"PC register tax {frappe.generate_hash(length=6)}", "taxes": [{"charge_type": "On Net Total",
+				"account_head": self.stp, "description": "Sales tax", "rate": 8.25}]}).insert(ignore_permissions=True)
+		before = frappe.db.get_value("POS Profile", self.profile, "taxes_and_charges")
+		self.addCleanup(frappe.db.set_value, "POS Profile", self.profile, "taxes_and_charges", before)
+		frappe.db.set_value("POS Profile", self.profile, "taxes_and_charges", template.name)
+		self._open_shift()
+
+	def _ticket(self, *, taxed: bool, against=None):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
+
+		inv = make_sales_return(against) if against else frappe.new_doc("POS Invoice")
+		if not against:
+			inv.update({"pos_profile": self.profile, "customer": "_Test CD Customer"})
+			inv.append("items", {"item_code": "CD-SERVICE", "qty": 1, "rate": 700, "price_list_rate": 700})
+			inv.set_missing_values()
+			inv.items[0].rate = inv.items[0].price_list_rate = 700
+		if not taxed:
+			inv.update({"taxes_and_charges": "", "taxes": []})
+		inv.set("payments", [])
+		inv.append("payments", {"mode_of_payment": "Cash",
+			"amount": (757.75 if taxed else 700) * (-1 if against else 1)})
+		inv.flags.ignore_permissions = True
+		inv.insert()
+		inv.submit()
+		return inv
+
+	def _merged(self, ticket) -> tuple:
+		si = frappe.get_doc("Sales Invoice", consolidate_pos_invoice_now(ticket.name)["sales_invoice"])
+		return si.grand_total, si.total_taxes_and_charges, si.outstanding_amount, si.change_amount
+
+	def test_it_and_its_return_merge_at_what_they_came_to(self):
+		sale = self._ticket(taxed=False)
+		self.assertEqual((sale.grand_total, sale.taxes), (700, []))
+		self.assertEqual(self._merged(sale), (700, 0, 0, 0))
+		self.assertEqual(self._merged(self._ticket(taxed=False, against=sale.name)), (-700, 0, 0, 0))
+
+	def test_a_taxed_ticket_keeps_its_tax(self):
+		self.assertEqual(self._merged(self._ticket(taxed=True)), (757.75, 57.75, 0, 0))
+
+
 class FindStuckSweepQuery(FrappeTestCase):
 	"""_find_stuck_pos_invoices against the REAL tables. Rows go in with
 	db_insert — no validate/submit chain, because a genuinely submitted POS

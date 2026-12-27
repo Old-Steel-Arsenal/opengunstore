@@ -33,6 +33,8 @@ class Arithmetic(FrappeTestCase):
 	def test_period_months_and_commitment(self):
 		self.assertEqual([ms.period_months(_p(*c)) for c in COMBOS], [1, 1, 1, 1, 1, 12, 12, 12, 12, 24, 36])
 		self.assertEqual(ms.period_months(ms.YEARLY), 12)           # a bare billing period still works
+		with self.assertRaises(ValueError):                          # its length is on the plan, not in the name
+			ms.period_months(ms.WHOLE_TERM)
 		self.assertEqual([c for c in COMBOS if ms.is_committed(_p(*c))],
 			[(ms.MONTHLY, 6), (ms.MONTHLY, 12), (ms.MONTHLY, 24), (ms.YEARLY, 36)])
 
@@ -102,6 +104,33 @@ class PlanTerms(_Base):
 		doc = frappe.get_doc(ms.DOCTYPE, m)
 		self.assertEqual((getdate(doc.term_start), getdate(doc.term_end), getdate(doc.current_period_end)),
 			(date(2026, 11, 15), date(2029, 11, 14), date(2029, 11, 14)))
+
+	def test_whole_term_renews_for_another_whole_term(self):
+		plan = _plan(period=ms.WHOLE_TERM, price=1000, fee=0, term_months=36)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		with _on("2029-11-15"):
+			inv = ms.invoice_renewal(m)
+		(line,) = frappe.get_doc("Sales Invoice", inv["sales_invoice"]).items
+		self.assertEqual((getdate(line.service_start_date), getdate(line.service_end_date), flt(line.rate)),
+			(date(2029, 11, 15), date(2032, 11, 14), 1000))
+		_pay(inv["sales_invoice"])
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((getdate(doc.current_period_end), getdate(doc.term_start), getdate(doc.term_end)),
+			(date(2032, 11, 14), date(2029, 11, 15), date(2032, 11, 14)))
+		with _on("2029-12-15"), self.assertRaises(frappe.ValidationError):
+			ms.invoice_renewal(m)                                       # nothing is due next month
+
+	def test_whole_term_rejoin_after_a_suspension_is_a_whole_term(self):
+		plan = _plan(period=ms.WHOLE_TERM, price=1000, fee=0, term_months=36)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		frappe.db.set_value(ms.DOCTYPE, m, "status", ms.SUSPENDED)
+		with _on("2030-02-10"):
+			inv = ms.invoice_renewal(m)
+		(line,) = frappe.get_doc("Sales Invoice", inv["sales_invoice"]).items
+		self.assertEqual((getdate(line.service_start_date), getdate(line.service_end_date)),
+			(date(2030, 2, 10), date(2033, 2, 9)))
 
 	def test_whole_term_deferred_balance_is_the_days_left(self):
 		"""Deferred balance after November = paid x days left / days in the term (day by day)."""
@@ -184,6 +213,57 @@ class Committed(_Base):
 			self.assertNotIn(m, [r["membership"] for r in ms.needs_attention()["rows"]])
 			ms.close_ended_memberships()
 		self.assertEqual(frappe.db.get_value(ms.DOCTYPE, m, "status"), ms.CANCELLED)
+
+	def _suspended_after_cancel(self, plan=None):
+		"""Cancelled at the term end (2027-11-14) in March, then suspended in June."""
+		m = self._active(plan)
+		with _on("2027-03-01"):
+			ms.cancel_membership(m, "moving", when=ms.END_AT_TERM)
+		frappe.db.set_value(ms.DOCTYPE, m, {"status": ms.SUSPENDED, "current_period_start": "2027-05-15",
+			"current_period_end": "2027-06-14"})
+		return m
+
+	def _take_payment(self, m, day):
+		with _on(day):
+			si = ms.invoice_renewal(m)["sales_invoice"]
+			_pay(si)
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((doc.status, getdate(doc.term_start), getdate(doc.term_end), doc.cancel_at_term_end),
+			(ms.ACTIVE, date(2026, 11, 15), date(2027, 11, 14), 1), day)
+		return getdate(doc.current_period_start), getdate(doc.current_period_end)
+
+	def test_paying_after_a_suspension_keeps_the_agreed_end(self):
+		m = self._suspended_after_cancel()
+		self.assertEqual([self._take_payment(m, day) for day in ("2027-08-10", "2027-09-10", "2027-10-10")],
+			[(date(2027, 8, 10), date(2027, 9, 9)), (date(2027, 9, 10), date(2027, 10, 9)),
+				(date(2027, 10, 10), date(2027, 11, 9))])
+		with _on("2027-11-01"):
+			row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+			(listed,) = ms.page_members(plan=self.year_monthly.name, search=self.customer)["rows"]
+		self.assertEqual((row["next_charge_date"], listed["next_charge_date"]), (None, None))
+		with _on("2027-11-10"):                               # the next period would run past the agreed end
+			self.assertEqual(ms.renew_memberships().get(ms.SKIPPED), 1)
+			self.assertNotIn(m, [r["membership"] for r in ms.needs_attention()["rows"]])
+			with self.assertRaises(frappe.ValidationError):
+				ms.invoice_renewal(m)
+			ms.close_ended_memberships()
+		self.assertEqual(frappe.db.get_value(ms.DOCTYPE, m, "status"), ms.CANCELLED)
+
+	def test_no_rejoin_when_no_whole_period_is_left(self):
+		m = self._suspended_after_cancel()
+		with _on("2027-10-20"), self.assertRaisesRegex(frappe.ValidationError, "full billing period"):
+			ms.invoice_renewal(m)
+		self.assertEqual(len(frappe.get_doc(ms.DOCTYPE, m).invoices), 1)
+
+	def test_a_cancelled_member_who_rejoins_pays_no_new_term_fee(self):
+		plan = _plan(period=ms.MONTHLY, price=55, term_months=12, fees=[{"charge": ms.EVERY_TERM, "amount": 40}])
+		for cancelled, lines in ((1, 1), (0, 2)):
+			m = self._suspended_after_cancel(plan)
+			frappe.db.set_value(ms.DOCTYPE, m, "cancel_at_term_end", cancelled)
+			with _on("2027-08-10"):
+				si = ms.invoice_renewal(m)["sales_invoice"]
+			self.assertEqual(len(frappe.get_doc("Sales Invoice", si).items), lines)
+			self.customer = _customer_name()
 
 	def test_manager_can_end_early_at_the_paid_period_end(self):
 		m = self._active()
@@ -312,6 +392,25 @@ class CpaRulings(_Base):
 		self.assertEqual((getdate(note[0].posting_date), flt(note[0].grand_total)), (date(2027, 3, 10), -1000))
 		self.assertEqual(getdate(frappe.get_doc("Sales Invoice", si).items[0].service_stop_date), date(2027, 3, 10))
 		self.assertIn(note[0].name, frappe.db.get_value(ms.DOCTYPE, m, "cancel_reason"))
+
+	def test_after_the_paid_month_only_a_fee_still_running_can_be_refunded(self):
+		"""Suspended in January, the month paid in November long over: a sign-up fee earned over the term
+		is still running, dues alone are not. Both lists the Cancel dialog opens from say which."""
+		for fee in (100, 0):
+			m, si = _sell(self.customer, _plan(period=ms.MONTHLY, price=55, fee=fee, term_months=12).name, auto_renew=1)
+			_pay(si)
+			frappe.db.set_value(ms.DOCTYPE, m, "status", ms.SUSPENDED)
+			with _on("2027-01-10"):
+				row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+				listed = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+				self.assertEqual((row["can_refund"], listed["can_refund"]), (bool(fee), bool(fee)))
+				if not fee:
+					with self.assertRaisesRegex(frappe.ValidationError, "no paid invoice running"):
+						ms.cancel_membership(m, "moving", end_now=1, refund_amount=20)
+				ended = ms.cancel_membership(m, "moving", end_now=1, refund_amount=20 if fee else 0)
+			self.assertEqual((ended["status"], ended["can_refund"]), (ms.CANCELLED, False))
+			self.assertEqual(bool(frappe.db.exists("Sales Invoice", {"return_against": si, "docstatus": 1})), bool(fee))
+			self.customer = _customer_name()
 
 	def test_ending_today_with_nothing_refunded(self):
 		m, si = _sell(self.customer, self.plan.name)

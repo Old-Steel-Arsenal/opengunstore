@@ -67,7 +67,7 @@
 				: '';
 			return '<div class="ffl-assignment" data-name="' + esc(r.name) + '" style="padding:10px 0; border-bottom:1px solid var(--border-color)">'
 				+ '<div><b>' + esc(r.assigned_by) + '</b> <span class="text-muted">' + esc(when(r)) + '</span>'
-				+ (r.priority === 'High' ? ' <span class="indicator-pill red">' + esc(t('High')) + '</span>' : '') + '</div>'
+				+ (r.priority === 'High' ? ' <span class="text-danger">' + esc(t('High')) + '</span>' : '') + '</div>'
 				+ doc
 				+ (r.description ? '<div style="margin-top:4px; white-space:pre-wrap">' + esc(r.description) + '</div>' : '')
 				+ '</div>';
@@ -152,7 +152,7 @@
 		$toTasks = frappe.ui.button({ label: __('Open My tasks'), onclick: function () {
 			acknowledge().then(function (ok) { if (ok) frappe.set_route(PAGE); });
 		} });
-		dialog.custom_actions.append($toTasks).append($gotIt);
+		dialog.custom_actions.css({ display: 'flex', gap: '8px', marginLeft: 'auto' }).append($toTasks).append($gotIt);
 		dialog.footer.removeClass('hide');
 		// Hidden without the button (a page change hides any dialog): show it again if still waiting.
 		dialog.onhide = function () { open = false; setTimeout(apply, 500); };

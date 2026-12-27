@@ -1,33 +1,36 @@
-"""Dynamic registration accepts an http://localhost callback (Claude Code) and
-still refuses other plain-http redirects."""
+"""Signing in from an MCP client that registers itself: Frappe takes the http://localhost callback of a client
+on the user's own computer (Claude Code) and no other plain-http one, and the website connector roles may
+use the client."""
 from __future__ import annotations
 
-from types import SimpleNamespace
+from unittest.mock import patch
 
 import frappe
+from frappe.integrations.utils import OAuth2DynamicClientMetadata, validate_dynamic_client_metadata
 from frappe.tests.utils import FrappeTestCase
-
-from ffl_core.api import oauth_dcr
-
-
-def _uri(scheme, host):
-	return SimpleNamespace(scheme=scheme, host=host)
 
 
 class TestLocalhostRedirect(FrappeTestCase):
-	def test_localhost_is_a_loopback_redirect(self):
-		self.assertTrue(oauth_dcr._is_secure_redirect_uri(_uri("http", "localhost")))
-		self.assertTrue(oauth_dcr._is_secure_redirect_uri(_uri("http", "LOCALHOST")))
-		self.assertTrue(oauth_dcr._is_secure_redirect_uri(_uri("http", "127.0.0.1")))
-		self.assertTrue(oauth_dcr._is_secure_redirect_uri(_uri("https", "claude.ai")))
+	"""Frappe's own check. If an upgrade tightens it, terminal clients cannot sign in to the connector."""
 
-	def test_other_plain_http_is_still_refused(self):
+	def setUp(self):
+		super().setUp()
+		mode = patch.dict(frappe.local.conf, {"developer_mode": 0})   # a developer site takes any address
+		mode.start()
+		self.addCleanup(mode.stop)
+
+	def _refused(self, url: str) -> bool:
+		client = OAuth2DynamicClientMetadata(client_name="Test connector", redirect_uris=[url])
+		return "redirect_uris" in (validate_dynamic_client_metadata(client) or "")
+
+	def test_a_callback_on_the_users_own_computer_or_over_https_is_taken(self):
+		for url in ("http://localhost:33418/callback", "http://LOCALHOST:33418/callback", "http://127.0.0.1:33418/callback",
+				"https://claude.ai/api/mcp/auth_callback"):
+			self.assertFalse(self._refused(url), url)
+
+	def test_other_plain_http_is_refused(self):
 		for host in ("evil.example.com", "localhost.evil.com", "10.0.0.5"):
-			self.assertFalse(oauth_dcr._is_secure_redirect_uri(_uri("http", host)), host)
-
-	def test_frappe_validation_uses_the_widened_check(self):
-		import frappe.integrations.utils as oauth_utils
-		self.assertIs(oauth_utils._is_secure_redirect_uri, oauth_dcr._is_secure_redirect_uri)
+			self.assertTrue(self._refused(f"http://{host}/callback"), host)
 
 
 class TestWebsiteRolesSignIn(FrappeTestCase):

@@ -344,7 +344,7 @@ class ChargesGoBackToTheirOwnProcessor(_Seam):
                     self.assertRaises(frappe.ValidationError) as ctx:
                 api.refund_pos_invoice(ret)
         self.assertIn("Confirm Portal Refund", str(ctx.exception))
-        self.assertIn("Payroc integration is switched off", str(ctx.exception))
+        self.assertIn("Payroc is switched off", str(ctx.exception))
         notify.assert_called_once()
         payroc.from_settings.return_value.refund.assert_not_called()
         self.assertFalse([c for c in FakeGateway.calls if c[0] == "refund"])
@@ -356,7 +356,7 @@ class ChargesGoBackToTheirOwnProcessor(_Seam):
             frappe.db.set_value("Card Charge", row.name, "processor", "gone", update_modified=False)
             with self.assertRaises(frappe.ValidationError) as ctx:
                 api.void_pos_invoice(inv)
-            self.assertIn('"gone"', str(ctx.exception))
+            self.assertIn("Card processor gone ", str(ctx.exception))
             payroc.from_settings.return_value.reverse.assert_not_called()
 
             doc = frappe.get_doc("POS Invoice", inv)

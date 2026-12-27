@@ -775,7 +775,7 @@ class ATransferReceiveHoldsOnlyTheCustomersFirearms(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._payload(
 				[self._gun_line("TCU-MIX-2"), self._acc_line()], transfer=True))
-		self.assertIn("separate receive document", str(ctx.exception))
+		self.assertIn("separately", str(ctx.exception))
 
 	def test_the_refusal_names_the_offending_item(self):
 		with self.assertRaises(frappe.ValidationError) as ctx:

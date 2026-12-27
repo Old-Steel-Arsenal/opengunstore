@@ -38,7 +38,7 @@ def _on(day):
 		yield
 
 
-def _plan(grace_days=0, period=ms.MONTHLY, price=30) -> str:
+def _plan(grace_days=0, period=ms.MONTHLY, price=30, **kw) -> str:
 	codes = []
 	for prefix in ("RNW", "RNWREG"):
 		code = f"{prefix}-{frappe.generate_hash(length=8)}".upper()
@@ -47,7 +47,7 @@ def _plan(grace_days=0, period=ms.MONTHLY, price=30) -> str:
 		codes.append(code)
 	return frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Renewal plan"), "active": 1,
 		"billing_period": period, "price": price, "item": codes[0],
-		"fees": [{"charge": ms.SIGN_UP, "amount": 100, "item": codes[1]}], "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None,
+		"fees": [{"charge": ms.SIGN_UP, "amount": 100, "item": codes[1]}], "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None, **kw,
 	}).insert(ignore_permissions=True).name
 
 
@@ -172,6 +172,21 @@ class MembershipRenewal(_CardOnFileBase):
 		self.assertEqual([(getdate(r.period_start), getdate(r.period_end)) for r in self._renewals(m)],
 			[(date(2027, 2, 28), date(2027, 3, 30)), (date(2027, 3, 31), date(2027, 4, 29)),
 				(date(2027, 4, 30), date(2027, 5, 30))])
+
+	def test_a_whole_term_renewal_charges_the_price_once_for_the_whole_term(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=_plan(period=ms.WHOLE_TERM, price=1000, term_months=36))
+		with _on("2029-11-15"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		for day in ("2029-12-15", "2030-11-15"):
+			with _on(day):
+				ms.renew_memberships()
+		(row,) = self._renewals(m)
+		self.assertEqual((getdate(row.period_start), getdate(row.period_end)), (date(2029, 11, 15), date(2032, 11, 14)))
+		self.assertEqual({(getdate(r.service_start_date), getdate(r.service_end_date))
+			for r in frappe.get_doc("Sales Invoice", row.sales_invoice).items}, {(date(2029, 11, 15), date(2032, 11, 14))})
+		self.assertEqual([flt(c.kwargs["amount"]) for c in client.charge_stored_credential.call_args_list], [1000])
 
 	# ---------------------------------------------------------------- declined
 
@@ -444,6 +459,120 @@ class MembershipRenewal(_CardOnFileBase):
 	def _income(si, account, start, end) -> float:
 		return flt(frappe.db.sql("""select sum(credit) - sum(debit) from `tabGL Entry` where account = %s
 			and is_cancelled = 0 and posting_date between %s and %s and voucher_no = %s""", (account, start, end, si))[0][0])
+
+	# ---------------------------------------------------------------- the customer is not here
+
+	def test_an_unsigned_every_sale_agreement_does_not_hold_up_the_renewal(self, cc):
+		from ffl_core.agreements import AgreementRequired
+
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member()
+		frappe.get_doc({"doctype": "Agreement Template", "title": _uniq("Waiver"), "body": "<p>Range rules.</p>",
+			"scope": "Per customer", "requirement": "Required for every sale", "valid_days": 365}).insert(ignore_permissions=True)
+		with _on("2026-12-15"), patch("ffl_core.agreements.sale_agreements_enforced", return_value=True):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual(getdate(self._doc(m).current_period_end), date(2027, 1, 14))
+		# At the counter the customer is there to sign: still asked for.
+		with _on("2027-01-15"), patch("ffl_core.agreements.sale_agreements_enforced", return_value=True), \
+				self.assertRaises(AgreementRequired):
+			ms.invoice_renewal(m)
+
+	def test_a_renewal_that_fails_says_why_and_is_not_tried_again_that_day(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member()
+		frappe.db.set_value("Customer", self._doc(m).customer, "customer_status", "Banned")
+		with _on("2026-12-15"):
+			self.assertEqual(ms.renew_memberships().get("error"), 1)
+			self.assertEqual(ms.renew_memberships().get(ms.SKIPPED), 1)
+			att = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, self._renewals(m)), (ms.ACTIVE, []))
+		self.assertEqual(att["reason"], "Renewal not charged")
+		self.assertIn("is Banned", att["detail"])
+		client.charge_stored_credential.assert_not_called()
+		frappe.db.set_value("Customer", doc.customer, "customer_status", "Active")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+
+	def test_a_credited_renewal_invoice_is_not_a_paid_one(self, cc):
+		"""The open renewal invoice was credited, never paid: the job bills the period again."""
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			si = frappe.get_doc("Sales Invoice", ms.invoice_renewal(m)["sales_invoice"])
+			frappe.db.set_value("Sales Invoice", si.name, "posting_date", "2026-11-30")   # credited, not cancelled
+			si.reload()
+			ms.void_invoice(si, "wrong price")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual([r.status for r in self._renewals(m)], [ms.CANCELLED, ms.PAID])
+		self.assertEqual(client.charge_stored_credential.call_count, 1)
+		self.assertEqual(getdate(self._doc(m).current_period_end), date(2027, 1, 14))
+
+	def test_a_sign_up_paid_again_after_a_bounced_check_keeps_the_saved_card(self, cc):
+		m, card = self._member()
+		si = self._doc(m).invoices[0].sales_invoice
+		with _on("2026-11-20"):
+			frappe.get_doc("Payment Entry", {"docstatus": 1, "party": self._doc(m).customer}).cancel()
+		self.assertEqual(self._doc(m).status, ms.PENDING)
+		with _on("2026-11-21"):
+			_pay(si)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
+
+	# ---------------------------------------------------------------- a cancelled payment of a charge that stands
+
+	def _cancelled_payment(self, m, day):
+		"""Cancel the Payment Entry of the renewal's last charge; returns (charge, entry)."""
+		charge = frappe.get_last_doc(api.TERMINAL_PAYMENT, {"sales_invoice": self._renewals(m)[-1].sales_invoice})
+		pe = frappe.get_doc("Payment Entry", charge.payment_entry)
+		with _on(day):
+			pe.cancel()
+		return charge, pe
+
+	@staticmethod
+	def _amend(pe):
+		new = frappe.copy_doc(pe)
+		new.update({"docstatus": 0, "amended_from": pe.name})
+		new.insert()
+		new.submit()
+
+	def test_a_charge_whose_payment_was_cancelled_is_not_taken_again(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		charge, pe = self._cancelled_payment(m, "2026-12-16")
+		self.assertEqual(self._doc(m).status, ms.PAST_DUE)
+		with _on("2026-12-17"):
+			self.assertEqual(ms.renew_memberships().get(ms.NOT_STARTED), 1)
+			self.assertEqual(ms.retry_renewal(m)["outcome"], ms.NOT_STARTED)
+			att = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+		self.assertEqual(client.charge_stored_credential.call_count, 1)
+		self.assertIn(charge.unique_reference, att["detail"])
+		self.assertEqual(len(self._open(m)), 1)
+		self._amend(pe)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, getdate(doc.current_period_end)), (ms.ACTIVE, date(2027, 1, 14)))
+
+	def test_the_rest_of_a_part_approval_is_charged_once_its_payment_is_amended(self, cc):
+		client = cc.from_settings.return_value
+		client.charge_stored_credential.side_effect = [_payment("REF-PART", 20), _payment("REF-REST", 10)]
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		_charge, pe = self._cancelled_payment(m, "2026-12-15")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.NOT_STARTED), 1)
+		self._amend(pe)
+		with _on("2026-12-17"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual(client.charge_stored_credential.call_args.kwargs["amount"], 10)
+		self.assertEqual(client.charge_stored_credential.call_count, 2)
 
 	# ---------------------------------------------------------------- no card / not started
 

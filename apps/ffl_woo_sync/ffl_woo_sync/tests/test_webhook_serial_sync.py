@@ -19,16 +19,21 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 _INTAKE = patch("ffl_woo_sync.woocommerce.webhook.intake_customer", return_value=None)
+_LINES = patch("ffl_woo_sync.woocommerce.webhook._sync_lines", return_value=False)
 
 
 def setUpModule():
 	# The buyer's POS customer at intake reads and writes Customers for real, which these doubles
 	# cannot answer; it is tested on the real database in test_web_order_customer.
 	_INTAKE.start()
+	# These doubles carry serial rows and no order lines; edited lines have their own tests on real
+	# documents (test_web_fulfillment.ItemsEditedOnWooCommerce).
+	_LINES.start()
 
 
 def tearDownModule():
 	_INTAKE.stop()
+	_LINES.stop()
 
 
 # Newer Frappe (v16.30+) answers meta / permission questions through

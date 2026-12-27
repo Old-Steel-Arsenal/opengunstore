@@ -147,14 +147,12 @@ def presale_probe(serial_no: str, *, timeout: int = 3) -> dict | None:
 		return None
 	if verdict.get("state") == doc_events.STATE_BID_LOCKED:
 		message = _(
-			"Serial {0} has bids in a GunBroker auction (item {1}) — it is promised "
-			"to the high bidder until the auction ends. Do not sell it at the counter."
-		).format(serial_no, verdict.get("item_id") or "?")
+			"Serial {0} has bids in a GunBroker auction (item {1}), so it is promised to the high bidder. "
+			"Do not sell it at the counter.").format(serial_no, verdict.get("item_id") or "?")
 	else:
 		message = _(
-			"Serial {0} already has a buyer on GunBroker (item {1}) — do not sell "
-			"it at the counter."
-		).format(serial_no, verdict.get("item_id") or "?")
+			"Serial {0} already has a buyer on GunBroker (item {1}). Do not sell it at the counter.").format(
+			serial_no, verdict.get("item_id") or "?")
 	return {"blocked": True, "channel": "gunbroker", "message": message}
 
 

@@ -172,8 +172,8 @@ def ensure() -> dict:
 				"is_sales_item": 1,
 				"is_purchase_item": 0,
 				"is_firearm": 0,
-				"description": "Trade-in allowance credited against a sale. Always a negative "
-					"line locked to its FFL Acquisition — added via the POS Trade-in dialog.",
+				"description": "Trade-in credit on a sale. Added by Trade-in on the register and locked to its "
+					"trade-in record.",
 			}).insert(ignore_permissions=True)
 			created = 1
 		# Make sure NO 0% exemption template is attached: the credit line must

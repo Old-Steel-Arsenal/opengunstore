@@ -8,7 +8,7 @@
 // • Editing: the pencil. A manager signed in edits at once; anyone else asks a manager for
 //   their counter PIN (quick_access.unlock). Drag to reorder, × to remove, + to add (search;
 //   membership plans and fees cannot be added), Top sellers fills the tab from the last 30
-//   days, a tab's × removes it and clicking the open tab renames it. Done saves for the store.
+//   days, Rename and Remove tab act on the open tab. Done saves for the store.
 //
 // The ERPNext class is patched through its prototype (ffl.installClassHook), never edited.
 // The pure half (moveItem, addItems, stockLabel, isLow, payload, showTiles) is Node-tested.
@@ -77,51 +77,37 @@
 	var api = ffl.posQuickAccess;
 	var M = 'ffl_core.api.quick_access.';
 	var esc = function (s) { return frappe.utils.escape_html(s == null ? '' : String(s)); };
-	var icon = function (d, size) {
-		return '<svg width="' + (size || 14) + '" height="' + (size || 14) + '" viewBox="0 0 24 24" fill="none" '
-			+ 'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' + d + '</svg>';
+	var button = function (act, label, cls) {
+		return '<button type="button" class="btn btn-sm ' + (cls || 'btn-default') + '" data-act="' + act + '">' + esc(label) + '</button>';
 	};
-	var X = '<path d="M18 6 6 18M6 6l12 12"/>';
-	var PLUS = '<path d="M12 5v14M5 12h14"/>';
-	var PENCIL = '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>';
 
 	var CSS = ''
 		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .label{display:none}'
 		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section{display:flex;gap:var(--margin-sm)}'
 		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .search-field{flex:1;min-width:0;margin:0}'
 		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .item-group-field{flex:0 0 25%}'
-		+ '.ffl-qa-bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:0 var(--padding-lg) var(--padding-sm)}'
-		+ '.ffl-qa-tab{position:relative;border:0;background:transparent;color:var(--text-muted);height:30px;padding:0 12px;border-radius:var(--border-radius-md);font-size:var(--text-md);font-weight:500;cursor:pointer}'
-		+ '.ffl-qa-tab:hover{background:var(--control-bg)}'
-		+ '.ffl-qa-tab.on{background:var(--gray-900);color:#fff}'
-		+ '.ffl-qa-tabx{position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:9px;border:1px solid var(--border-color);background:var(--fg-color);color:var(--text-muted);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}'
-		+ '.ffl-qa-sep{width:1px;height:18px;background:var(--border-color);margin:0 4px}'
+		+ '.ffl-qa-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 var(--padding-lg) var(--padding-sm)}'
+		+ '.ffl-qa-bar .es-tab-buttons{flex-wrap:wrap}'
 		+ '.ffl-qa-grow{flex:1}'
 		+ '.ffl-qa-grid{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));grid-auto-rows:92px;gap:10px;padding:var(--padding-sm) var(--padding-lg) var(--padding-lg);align-content:start}'
-		+ '.ffl-qa-grid .ffl-qa-tile{position:relative;border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:1px solid;box-shadow:none;margin:0;height:auto;min-height:0;user-select:none}'
+		+ '.ffl-qa-grid .ffl-qa-tile{position:relative;border-radius:var(--border-radius-md);padding:9px 11px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;cursor:pointer;border:1px solid;box-shadow:none;margin:0;height:auto;min-height:0;user-select:none}'
 		+ '.ffl-qa-grid .ffl-qa-tile:hover{filter:brightness(.97)}'
-		+ '.ffl-qa-grid .ffl-qa-tile:active{transform:translateY(1px)}'
 		+ '.ffl-qa-name{font-size:var(--text-md);font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}'
 		+ '.ffl-qa-foot{display:flex;justify-content:space-between;align-items:baseline;gap:6px}'
 		+ '.ffl-qa-foot .item-rate{font-size:var(--text-md);font-weight:600;color:var(--text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
 		+ '.ffl-qa-stock{font-size:var(--text-xs);color:var(--text-muted);white-space:nowrap}'
-		+ '.ffl-qa-stock.low{color:var(--red-600)}'
+		+ '.ffl-qa-stock.low{color:var(--ink-red-7)}'
 		+ '.ffl-qa-edit{cursor:grab}'
 		+ '.ffl-qa-edit.dragging{opacity:.4}'
-		+ '.ffl-qa-x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:11px;border:1px solid var(--border-color);background:var(--fg-color);color:var(--text-muted);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}'
-		+ '.ffl-qa-add{border:1.5px dashed var(--gray-400);background:transparent;border-radius:10px;color:var(--text-muted);display:flex;align-items:center;justify-content:center;cursor:pointer}'
-		+ '.ffl-qa-c-amber{background:#fff6e5;border-color:#f6dfb0!important}.ffl-qa-c-amber .ffl-qa-name{color:#7a4b00}'
-		+ '.ffl-qa-c-green{background:#eaf7ee;border-color:#c6e8d0!important}.ffl-qa-c-green .ffl-qa-name{color:#166534}'
-		+ '.ffl-qa-c-blue{background:#ebf2ff;border-color:#c9dbfb!important}.ffl-qa-c-blue .ffl-qa-name{color:#1e40af}'
-		+ '.ffl-qa-c-purple{background:#f3eefe;border-color:#ddd0fb!important}.ffl-qa-c-purple .ffl-qa-name{color:#5b21b6}'
-		+ '.ffl-qa-c-teal{background:#e6f6f5;border-color:#bfe5e2!important}.ffl-qa-c-teal .ffl-qa-name{color:#115e59}'
-		+ '.ffl-qa-c-pink{background:#fdedf3;border-color:#f6cfdd!important}.ffl-qa-c-pink .ffl-qa-name{color:#9d174d}'
-		+ '.ffl-qa-c-gray{background:#f5f5f5;border-color:#e5e5e5!important}.ffl-qa-c-gray .ffl-qa-name{color:#404040}'
-		+ '.ffl-qa-dot{width:10px;height:10px;border-radius:3px;border:5px solid;flex:none}'
+		+ '.ffl-qa-grid .ffl-qa-x{position:absolute;top:4px;right:4px;padding:2px 5px}'
+		+ '.ffl-qa-edit .ffl-qa-name{padding-right:24px}'
+		+ '.ffl-qa-add{border:1px dashed var(--gray-400);background:transparent;border-radius:var(--border-radius-md);color:var(--text-muted)}'
+		+ ['amber', 'green', 'blue', 'purple', 'teal', 'pink', 'gray'].map(function (c) {
+			return '.ffl-qa-grid .ffl-qa-c-' + c + '{background:var(--surface-' + c + '-1);border-color:var(--outline-' + c + '-2)}'
+				+ '.ffl-qa-c-' + c + ' .ffl-qa-name{color:var(--ink-' + c + '-8)}';
+		}).join('')
 		+ '.ffl-qa-row{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--border-color)}'
-		+ '.ffl-qa-row.blocked{opacity:.55}'
-		+ '.ffl-qa-row .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
-		+ '.ffl-qa-tag{font-size:var(--text-xs);background:var(--control-bg);border-radius:6px;padding:1px 7px;color:var(--text-muted)}';
+		+ '.ffl-qa-row .nm{flex:1;min-width:0}';
 
 	function money(v) { return v == null ? '' : format_currency(v, null, Number(v) % 1 ? 2 : 0); }
 
@@ -143,21 +129,6 @@
 		this.sel.$component.addClass('ffl-qa-on');
 		this.$bar = $('<div class="ffl-qa-bar"></div>').insertAfter(this.sel.$component.find('.filter-section'));
 		this.$grid = $('<div class="ffl-qa-grid"></div>').insertAfter(this.$bar).hide();
-		this.$bar.on('click', '.ffl-qa-tab[data-t]', function () {
-			var t = Number($(this).attr('data-t'));
-			if (me.editing && t === me.active && t >= 0) return me.renameTab(t);
-			me.active = t;
-			if (!me.editing && me.sel.search_field.get_value()) me.sel.set_search_value('');
-			me.render();
-			if (!me.editing) me.load(false);
-		});
-		this.$bar.on('click', '.ffl-qa-tabx', function (e) {
-			e.stopPropagation();
-			var t = Number($(this).attr('data-t'));
-			me.tabs.splice(t, 1);
-			me.active = me.tabs.length ? Math.min(t, me.tabs.length - 1) : -1;
-			me.render();
-		});
 		this.$bar.on('click', '[data-act]', function () { me[$(this).attr('data-act')](); });
 		this.$grid.on('click', '.ffl-qa-x', function (e) {
 			e.stopPropagation();
@@ -200,28 +171,50 @@
 			});
 	};
 
+	QuickAccess.prototype.pick = function (t) {
+		this.active = t;
+		if (!this.editing && this.sel.search_field.get_value()) this.sel.set_search_value('');
+		this.render();
+		if (!this.editing) this.load(false);
+	};
+
+	QuickAccess.prototype.removeTab = function () {
+		this.tabs.splice(this.active, 1);
+		this.active = Math.min(this.active, this.tabs.length - 1);
+		this.render();
+	};
+
+	// The tabs, and the editing buttons. Drawn again only when they change, so the keyboard focus stays on them.
+	// `shown` is the tab on screen, -1 for ERPNext's list (All items, or a search).
+	QuickAccess.prototype.renderBar = function (shown) {
+		var me = this;
+		var options = this.tabs.map(function (t, i) { return { label: t.name, value: i }; });
+		if (!this.editing) options.push({ label: __('All items'), value: -1 });
+		var key = JSON.stringify([options, this.editing, shown]);
+		if (key === this.barKey) return;
+		this.barKey = key;
+		if (this.group && this.group.key === JSON.stringify([options, this.editing])) return this.group.set_value(shown, { silent: true });
+		this.$bar.html('<div class="ffl-qa-grow"></div>' + (this.editing
+			? button('addTab', __('New tab')) + (this.active >= 0 ? button('renameTab', __('Rename')) + button('removeTab', __('Remove tab'))
+				+ button('fillTop', __('Top sellers')) : '') + button('cancelEdit', __('Cancel')) + button('saveEdit', __('Done'), 'btn-primary')
+			: '<button type="button" class="btn btn-default btn-sm icon-btn" data-act="startEdit" aria-label="' + esc(__('Edit quick access')) + '" title="'
+				+ esc(__('Edit quick access')) + '">' + frappe.utils.icon('pencil', 'sm') + '</button>'));
+		this.group = null;
+		if (!this.tabs.length) return;
+		// onclick: the tab already marked, clicked while a search is typed (All items) clears the search.
+		options.forEach(function (o) {
+			o.onclick = function () { if (!me.editing && me.sel.search_field.get_value()) me.pick(o.value); };
+		});
+		this.group = new frappe.ui.TabButtons({ label: __('Quick access'), options: options, value: shown,
+			on_change: function (t) { me.pick(t); } });
+		this.group.key = JSON.stringify([options, this.editing]);
+		this.$bar.prepend(this.group.$el);
+	};
+
 	QuickAccess.prototype.render = function () {
 		var me = this;
 		var tiles = api.showTiles(this.active, this.sel.search_field.get_value(), this.editing);
-		var bar = this.tabs.map(function (t, i) {
-			return '<button class="ffl-qa-tab' + (i === me.active && tiles ? ' on' : '') + '" data-t="' + i + '">' + esc(t.name)
-				+ (me.editing ? '<span class="ffl-qa-tabx" role="button" aria-label="' + esc(__('Remove tab')) + '" data-t="' + i + '">' + icon(X, 9) + '</span>' : '')
-				+ '</button>';
-		}).join('');
-		if (this.editing) {
-			bar += '<button class="ffl-qa-tab" data-act="addTab">' + icon(PLUS, 13) + ' ' + esc(__('Tab')) + '</button>'
-				+ '<div class="ffl-qa-grow"></div>'
-				+ (this.active >= 0 ? '<button class="btn btn-default btn-sm" data-act="fillTop">' + esc(__('Top sellers')) + '</button>' : '')
-				+ '<button class="btn btn-default btn-sm" data-act="cancelEdit">' + esc(__('Cancel')) + '</button>'
-				+ '<button class="btn btn-primary btn-sm" data-act="saveEdit">' + esc(__('Done')) + '</button>';
-		} else {
-			bar += (this.tabs.length ? '<div class="ffl-qa-sep"></div>' : '')
-				+ '<button class="ffl-qa-tab' + (this.active < 0 ? ' on' : '') + '" data-t="-1">' + esc(__('All items')) + '</button>'
-				+ '<div class="ffl-qa-grow"></div>'
-				+ '<button class="btn btn-default btn-sm icon-btn" data-act="startEdit" aria-label="' + esc(__('Edit quick access')) + '" title="' + esc(__('Edit quick access')) + '">' + icon(PENCIL, 14) + '</button>';
-		}
-		this.$bar.html(bar);
-
+		this.renderBar(tiles ? this.active : -1);
 		this.$grid.toggle(tiles);
 		this.sel.$items_container.toggle(!tiles);
 		this.sel.$component.find('.item-group-field').toggle(!tiles);
@@ -235,14 +228,15 @@
 				+ '<span class="ffl-qa-stock' + (api.isLow(t.actual_qty) ? ' low' : '') + '">' + esc(stock) + '</span></div>';
 			if (me.editing) {
 				return '<div class="ffl-qa-tile ffl-qa-edit ffl-qa-c-' + esc(t.color) + '" draggable="true" data-i="' + i + '">' + inner
-					+ '<button class="ffl-qa-x" data-i="' + i + '" aria-label="' + esc(__('Remove')) + '">' + icon(X, 10) + '</button></div>';
+					+ '<button type="button" class="btn btn-default btn-xs ffl-qa-x" data-i="' + i + '" aria-label="' + esc(__('Remove')) + '" title="'
+					+ esc(__('Remove')) + '">' + frappe.utils.icon('x', 'xs') + '</button></div>';
 			}
-			return '<div class="item-wrapper ffl-qa-tile ffl-qa-c-' + esc(t.color) + '" role="button" tabindex="0"'
+			return '<button type="button" class="item-wrapper ffl-qa-tile ffl-qa-c-' + esc(t.color) + '"'
 				+ ' data-item-code="' + esc(t.item_code) + '" data-uom="' + esc(t.uom) + '" data-stock-uom="' + esc(t.uom) + '"'
-				+ ' data-rate="' + esc(t.rate || 0) + '" title="' + esc(t.item_name) + '">' + inner + '</div>';
+				+ ' data-rate="' + esc(t.rate || 0) + '" title="' + esc(t.item_name) + '">' + inner + '</button>';
 		}).join('');
 		if (this.editing && tab.items.length < api.MAX_TILES) {
-			html += '<button class="ffl-qa-add" aria-label="' + esc(__('Add')) + '">' + icon(PLUS, 22) + '</button>';
+			html += '<button type="button" class="ffl-qa-add">' + esc(__('Add')) + '</button>';
 		}
 		this.$grid.html(html);
 	};
@@ -313,8 +307,8 @@
 		if (!me.tabs.length) me.render();
 	};
 
-	QuickAccess.prototype.renameTab = function (t) {
-		var me = this;
+	QuickAccess.prototype.renameTab = function () {
+		var me = this, t = this.active;
 		frappe.prompt({ fieldname: 'name', fieldtype: 'Data', label: __('Tab name'), reqd: 1, default: this.tabs[t].name },
 			function (v) { me.tabs[t].name = v.name; me.render(); }, __('Rename tab'), __('Save'));
 	};
@@ -349,14 +343,10 @@
 			tab.items.forEach(function (t) { have[t.item_code] = 1; });
 			d.fields_dict.list.$wrapper.html('<div style="max-height:420px;overflow:auto">' + rows.map(function (r, i) {
 				var added = have[r.item_code];
-				var tag = r.blocked ? __('Membership') : '';
-				return '<div class="ffl-qa-row' + (r.blocked ? ' blocked' : '') + '">'
-					+ '<span class="ffl-qa-dot ffl-qa-c-' + esc(r.color) + '"></span>'
-					+ '<span class="nm">' + esc(r.item_name) + '</span>'
-					+ (tag ? '<span class="ffl-qa-tag">' + esc(tag) + '</span>' : '')
-					+ '<span class="text-muted" style="width:84px;text-align:right">' + esc(money(r.rate)) + '</span>'
-					+ '<button class="btn btn-xs ' + (added || r.blocked ? 'btn-default' : 'btn-primary') + '" data-i="' + i + '"'
-					+ (added || r.blocked ? ' disabled' : '') + ' style="width:64px">' + esc(added ? __('Added') : __('Add')) + '</button></div>';
+				return '<div class="ffl-qa-row"><span class="nm">' + esc(r.item_name) + '</span>'
+					+ '<span class="text-muted">' + esc(money(r.rate)) + '</span>'
+					+ '<button type="button" class="btn btn-xs btn-default" data-i="' + i + '"' + (added || r.blocked ? ' disabled' : '')
+					+ ' style="min-width:64px">' + esc(added ? __('Added') : r.blocked ? __('Membership') : __('Add')) + '</button></div>';
 			}).join('') + '</div>');
 		};
 		var find = function () {
@@ -401,7 +391,8 @@
 				primary_action_label: __('Unlock'),
 				primary_action: function (v) {
 					var m = currentMode();
-					if (!v.approver || !v.secret) return error(__('Pick the manager and type the {0}.', [m === 'pin' ? __('PIN') : __('password')]));
+					if (!v.approver) return error(__('Pick the manager.'));
+					if (!v.secret) return error(m === 'pin' ? __('Type the PIN.') : __('Type the password.'));
 					error('');
 					var args = { pos_profile: me.sel.pos_profile, approver: v.approver };
 					args[m === 'pin' ? 'pin' : 'password'] = v.secret;
@@ -417,16 +408,15 @@
 				d.fields_dict.secret.set_label(currentMode() === 'pin' ? __('PIN') : __('Password'));
 				var u = byUser[d.get_value('approver')];
 				d.fields_dict.switch.$wrapper.html(u && u.has_pin && !u.pin_off
-					? '<a href="#" class="small ffl-qa-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</a>' : '');
-				d.fields_dict.switch.$wrapper.find('.ffl-qa-switch').on('click', function (e) {
-					e.preventDefault();
+					? '<button type="button" class="btn btn-default btn-xs mb-3 ffl-qa-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</button>' : '');
+				d.fields_dict.switch.$wrapper.find('.ffl-qa-switch').on('click', function () {
 					usePassword = !usePassword;
 					d.set_value('secret', '');
 					mode();
 				});
 			}
 			function error(text) {
-				d.fields_dict.err.$wrapper.html(text ? '<div class="text-danger small">' + esc(text) + '</div>' : '');
+				d.fields_dict.err.$wrapper.html(text ? '<p class="text-danger" role="alert">' + esc(text) + '</p>' : '');
 			}
 			if (d.fields_dict.secret.$input) d.fields_dict.secret.$input.attr({ autocomplete: 'off', inputmode: 'numeric' });
 			d.onhide = function () { if (!done) resolve(null); };

@@ -53,11 +53,11 @@ Every 10 minutes the POS reads the Sent folder of each mailbox in [Lead Mail Set
 | What the sent mail is | What happens |
 |---|---|
 | A reply to mail on a lead or deal | It goes on that lead or deal |
-| To a customer or a known lead | It goes on their deal or lead |
+| To a customer or a known lead | It goes on their deal or lead. If that deal is Won or Lost, a new deal starts |
 | From a team mailbox to someone new | It becomes a lead, shared with the team. A domain in **Category rules** makes it other mail |
 | From a staff mailbox to someone new | It stays out of the POS |
 | To a blocked domain, one of our own domains or an automated address | It stays out of the POS |
-| Already in CRM, such as mail sent from CRM | Nothing more is added |
+| Already in CRM, or sent by the POS itself, such as a receipt | Nothing more is added |
 
 A staff member's mail makes them the owner of a lead or deal that has none, as a reply from CRM does. A mail server that marks no Sent folder is noted once in the Error Log, and its sent mail is not read.
 

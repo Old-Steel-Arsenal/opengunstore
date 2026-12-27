@@ -155,6 +155,15 @@ class ConsignmentCapture(FrappeTestCase):
 		consignor = frappe.db.get_value("Serial No", "CONS-SN-1", "consignor")
 		self.assertTrue(consignor and frappe.db.exists("Supplier", consignor))
 
+	def test_a_consignment_receipt_with_a_cost_is_refused(self):
+		"""Receive Goods refuses it at its door; a receipt made in Desk or by the API meets it at submit."""
+		with self.assertRaisesRegex(frappe.ValidationError, "on consignment costs the store"):
+			self._make_real_pr("CONS-ACME-FFL",
+				[("CONS-NEW-FIREARM", 1, ["CONS-SN-PAID"], {"rate": 275, "price_list_rate": 275})],
+				ffl_acquisition_type="Consignment", ffl_acquisition_source="Individual",
+				ffl_seller_customer="_Test Consignor Jane", ffl_seller_id_type="Driver License",
+				ffl_seller_id_number="DL-CONS-PAID")
+
 	def test_non_consignment_receipt_leaves_serial_unstamped(self):
 		"""A plain FFL-dealer purchase (no ffl_acquisition_type) must not stamp
 		any consignment field onto its serial."""
@@ -483,7 +492,7 @@ class FreezeConsignmentCommissionRows(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			freeze_consignment_commission(SimpleNamespace(items=[row]))
 		message = str(ctx.exception)
-		self.assertIn("Set a commission rate", message)
+		self.assertIn("Set one above 0", message)
 		self.assertIn(unstamped, message)          # names the gun that needs stamping
 		self.assertNotIn("its own line", message)  # NOT the split-the-line advice
 

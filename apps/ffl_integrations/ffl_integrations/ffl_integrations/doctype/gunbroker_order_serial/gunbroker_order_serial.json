@@ -50,7 +50,7 @@
   {
    "columns": 1,
    "default": "0",
-   "description": "A unit of a model-level listing: staff name the gun, and a blank Confirmed Serial is an open claim.",
+   "description": "Listed by model. Staff choose the gun and enter its Confirmed Serial.",
    "fieldname": "is_model_unit",
    "fieldtype": "Check",
    "label": "Model Unit",
@@ -71,7 +71,7 @@
   },
   {
    "default": "0",
-   "description": "Refunded on GunBroker (oversold): left out of the invoice and the bound book.",
+   "description": "Left out of the invoice and the bound book.",
    "fieldname": "refunded_on_gb",
    "fieldtype": "Check",
    "label": "Refunded on GunBroker",
@@ -85,7 +85,7 @@
   }
  ],
  "links": [],
- "modified": "2026-08-26 10:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "GunBroker Order Serial",

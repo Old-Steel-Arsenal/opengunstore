@@ -18,6 +18,7 @@ Callable over HTTP and via
 from __future__ import annotations
 
 import frappe
+import requests
 from frappe import _
 from frappe.utils import cint
 
@@ -29,6 +30,7 @@ from ffl_woo_sync.woocommerce.client import (
     assert_store_site,
 )
 from ffl_woo_sync.woocommerce.sync import _f
+from ffl_woo_sync.woocommerce.tasks import _read_products
 
 _MAX_BATCH = 200
 # The doctypes that carry a woo_product_id (fixtures/custom_field.json).
@@ -68,15 +70,24 @@ def _is_dangling(client, woo_id: str, parent: str = "") -> bool:
         raise
 
 
+def _read_variations(client, parent: str) -> dict:
+    """``{str(id): variation}`` of one variable product, ``{}`` when the store does not
+    answer: each variation is then read on its own (:func:`_is_dangling`)."""
+    try:
+        got = client.list_variations(parent)
+    except (WooCommerceError, requests.RequestException):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
 def _clear(doctype: str, name: str, field: str, woo_id: str, site: str) -> None:
     """Null the dangling id and leave an audit trail. No commit here — the HTTP /
     bench request boundary owns the transaction (docs/testing.md)."""
     frappe.db.set_value(doctype, name, field, None, update_modified=False)
     frappe.get_doc(doctype, name).add_comment(
         "Comment",
-        _("woo_audit_dangling_ids cleared a dangling {0}: WC product {1} was deleted "
-          "on the {2} store (404). Re-list to create a fresh product.").format(
-            field, woo_id, site),
+        _("WooCommerce product {0} was deleted on the store, so this record no longer "
+          "points to it. Press Send to WooCommerce to list it again.").format(woo_id),
     )
     frappe.logger("woo.audit").warning(
         f"woo_audit_dangling_ids: cleared {doctype} {name!r} {field}={woo_id!r} "
@@ -107,12 +118,16 @@ def _audit_site(site: str, batch_size: int, fix: bool, dangling: list) -> int:
     client = None
     field = _f(site, "product_id")
     checked = 0
+    variations: dict[str, dict] = {}  # per variable product, read once
     for doctype in _DOCTYPES:
         rows = _candidates(doctype, field)
         for start in range(0, len(rows), batch_size):
             if client is None:
                 client = WooCommerceClient.from_settings(site)
-            for row in rows[start:start + batch_size]:
+            chunk = rows[start:start + batch_size]
+            products = _read_products(
+                client, [row.get(field) for row in chunk if not row.get("variant_of")])
+            for row in chunk:
                 woo_id = str(row.get(field) or "").strip()
                 if not woo_id:
                     continue
@@ -122,7 +137,13 @@ def _audit_site(site: str, batch_size: int, fix: bool, dangling: list) -> int:
                         "Item", row["variant_of"], field) or "")
                     if not parent:
                         continue  # nothing to ask under; the template's own id is audited
+                    if parent not in variations:
+                        variations[parent] = _read_variations(client, parent)
                 checked += 1
+                # A page leaves out what was deleted, but also what is in the trash and
+                # every id of a page that failed: those are asked for one by one.
+                if woo_id in (variations[parent] if parent else products):
+                    continue
                 if _is_dangling(client, woo_id, parent):
                     dangling.append({
                         "doctype": doctype, "name": row["name"],

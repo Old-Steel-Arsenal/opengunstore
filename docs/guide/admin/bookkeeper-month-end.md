@@ -10,7 +10,7 @@ What drawer entries book, what the Sales Report reads, the clearing accounts and
 |---|---|
 | Deposit, cash from bank, cash expense, seller payment for received goods | A Journal Entry |
 | Count difference | A Journal Entry to the cash over and short account, with the reason |
-| The store's very first count | Sets the books to what was counted, with no loss booked; the accountant gets a note |
+| The store's very first count | A Journal Entry against the bank that sets the books to what was counted. No loss is booked |
 | "Paid outside the system" | Nothing |
 
 Count differences and the first count change the Log balance but are not counted as cash in or out. Purchases received before **Cash tracking started** (Cash Drawer Settings) are left to the accountant.
@@ -27,23 +27,22 @@ A register-ticket payout, where the store paid the customer for trade-ins, goes 
 
 **First count & history** on Cash Drawer Weekly: the store's first count set the books to the drawer once. A later correction to the days before it is booked to it at the next count.
 
-
 ## Sales Report: what it reads
 
 Sales fan out across two document types, so the report reads both and counts each sale once:
 
-- **POS Invoice**, submitted, for counter sales. Channel **POS**.
+- **POS Invoice**, submitted, for counter sales. Channel **POS**, or **Web** for a web order picked up at the register.
 - **Sales Invoice**, submitted and not consolidated, for everything raised as an order. Channel **Web**, **GunBroker** or **Manual** by where the order came from.
 
 Consolidated Sales Invoices are left out. They are the nightly roll-ups of POS Invoices the report already counted, so including them would double the day. Today's counter sales show at once, before the nightly close.
 
-The **Tax lines** view reads per-line tax from the invoice's tax detail. It adds an order-level shipping row, and an unclassified-charge row for any tax account that is neither sales tax nor shipping.
+The **Tax lines** view reads per-line tax from the invoice's tax detail. It adds an order-level shipping row, and an unclassified-charge row for any tax account that is not sales tax, excise tax, shipping or a GunBroker account. Excise tax has its own column and card in a store that collects it.
 
 ## Sales Report and the books
 
 - Net Sales is higher than the ledger income account by exactly the period's trade-in allowances, because Net Sales is gross of trade-in credits. Profit still ties to the ledger. On the netted figure a 15% gun would read about 39% margin.
 - **Do not reconcile the Cost column against ledger cost of goods sold for non-serialized lines.** The ledger books those at actual first-in first-out cost, and the report estimates them from the bin's moving average. The gap grows with ammunition volume.
-- **A refunded web order comes off its own lines.** The refund takes the refunded sales tax and shipping off the invoice's tax and shipping lines, not off the goods. In a month with refunds the Tax lines view shows lower tax and shipping, not a goods discount.
+- **A refunded web order comes off its own lines.** The refund takes the refunded sales tax, excise and shipping off the invoice's own lines for them. Goods refunded before they shipped, or refunded in full, are not on the invoice at all, and any other goods refund is a discount.
 - A GunBroker sale shows zero sales tax. GunBroker collects and remits as the marketplace provider under its own license, so the tax lands on a marketplace liability account. Do not chase in-state GunBroker orders as missing-tax exceptions.
 - **Marketplace fees are an expense, not cost of goods.** They sit in Channel Fees, never inside Cost.
 
@@ -69,7 +68,7 @@ Cost is computed, not stored. Nothing stores cost on an invoice line, so the rep
 | Woo Clearing | Web takings not yet settled | Same, against the WooCommerce settlement report |
 | GunBroker Clearing | Card channel only | Zero while the store takes checks and money orders |
 
-The daily card charge check reads the last week's card charges back from Payroc. It emails **Payroc: … card charge(s) no longer captured at the gateway** for any charge voided or refunded outside the POS, with a comment on its invoice. Resolve each before closing (see [Correcting a charge the daily check flags](bookkeeper-selling.md#correcting-a-charge-the-daily-check-flags)).
+The daily card charge check reads the last week's card charges back from Payroc. It emails **Payroc: … card charges voided or reversed outside the POS**, with a comment on each invoice. Resolve each before closing (see [Correcting a charge the daily check flags](bookkeeper-selling.md#correcting-a-charge-the-daily-check-flags)).
 
 ## GunBroker checks in transit
 
@@ -96,15 +95,16 @@ An open task is raised once on the Sales Invoice or web order for each of these:
 - A stock leg that could not be issued.
 - A revenue booking that keeps failing.
 - An order whose only invoice is cancelled.
-- A refund held because someone is holding the stock leg.
-- An invoice left in draft on a total mismatch.
+- A refund the POS could not put on the invoice.
+- An invoice left in draft: its total does not match, its refund does not show what shipped, or its sales and excise tax cannot be told apart.
+- An order with a line whose SKU is no Item. Set the Item on the line and the sale books.
 
 A submitted return against a web Delivery Note puts the goods back at their original valuation on the return's own date. The Sales Report does not net that out, so in such a month report cost exceeds ledger cost of goods sold by the returned amount.
 
 ## Sales tax and shipping tax
 
 - With **Shipping Price Includes Sales Tax** on in FFL Settings (the default), the shipping price on an order is what the customer paid. The tax is carved out of it and reported as usual. Whether shipping is taxable depends on the state.
-- A refunded web order takes the refunded tax and shipping off the invoice's own tax and shipping lines, so Sales Tax Payable drops by the refunded tax.
+- A refunded web order takes the refunded tax and shipping off the invoice's own tax and shipping lines, so Sales Tax Payable drops by the refunded tax. Refunded excise comes off the excise account.
 - Sales Tax Payable is always zero on a GunBroker order. GunBroker collects and remits as the marketplace provider into its own liability account, GunBroker MPF Sales Tax Payable. Check that account's credits instead.
 
 Worked example at an 8.25% rate: $320.00 of goods with $23.10 of shipping carries $26.40 of tax on the goods and a $1.91 shipping tax row.

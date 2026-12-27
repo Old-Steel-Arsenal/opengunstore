@@ -210,3 +210,185 @@ class ARegisterSaveCannotMoveACustodyGunOffItsShelf(_CustodyTicketFixture):
 		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
 		fee = next(r for r in doc.items if r.item_code == TRANSFER_FEE_ITEM)
 		self.assertEqual(fee.warehouse, self.sellable)
+
+
+class TheDialogOfATransferTicket(_CustodyTicketFixture):
+	ITEM = "TCH-DIALOG-GLOCK"   # guns no other test has parked on a ticket
+	CUSTODY_SERIAL = "TCH-DIALOG-SN-1"
+	SELLABLE_SERIAL = "TCH-DIALOG-SN-2"
+
+	def test_it_offers_the_customers_own_gun_there_and_nowhere_else(self):
+		from ffl_core.firearm import available_serials_for_items
+		ticket = self._start(self.CUSTODY_SERIAL).name
+		offered = lambda **kw: available_serials_for_items([self.ITEM], **kw)[self.ITEM]
+		self.assertIn(self.CUSTODY_SERIAL, offered(current_invoice=ticket))
+		self.assertEqual(offered(), [self.SELLABLE_SERIAL])
+		frappe.db.set_value("POS Invoice", ticket, "is_ffl_transfer", 0)
+		self.assertEqual(offered(current_invoice=ticket), [self.SELLABLE_SERIAL])
+
+
+class AGunReceivedForSomebodyElse(_CustodyTicketFixture):
+	"""The type-ahead offers every gun in the shop. The one another customer is waiting for goes
+	to nobody else unless a manager puts it on the ticket."""
+
+	OWNER = "TCH Waiting Owner"
+
+	def setUp(self) -> None:
+		super().setUp()
+		if not frappe.db.exists("Customer", self.OWNER):
+			frappe.get_doc({"doctype": "Customer", "customer_name": self.OWNER,
+				"customer_type": "Individual"}).insert(ignore_permissions=True)
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		self._received_for(self.OWNER)
+
+	def _received_for(self, customer) -> None:
+		from ffl_core.acquisition import record_firearm_acquisition
+		record_firearm_acquisition(item_code=self.ITEM, serial=self.CUSTODY_SERIAL, source_type="FFL Dealer",
+			source_name="Sending Dealer", source_ffl="1-99-888-01-2D-00001", cost=0, company=self.company,
+			transaction_type="FFL Transfer", transfer_for_customer=customer)
+
+	def _as_clerk(self):
+		return patch("ffl_integrations.fastbound.pos_4473.frappe.get_roles", return_value=["Sales User"])
+
+	def test_a_clerk_cannot_put_it_on_another_customers_ticket(self):
+		tickets = frappe.db.count("POS Invoice Item", {"serial_no": self.CUSTODY_SERIAL})
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.CUSTODY_SERIAL)
+		self.assertIn(self.OWNER, str(ctx.exception))
+		self.assertEqual(frappe.db.count("POS Invoice Item", {"serial_no": self.CUSTODY_SERIAL}), tickets)
+
+	def test_a_manager_can(self):
+		self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def test_its_own_customer_collects_it_with_a_clerk(self):
+		frappe.db.set_value("FFL Acquisition", {"serial": self.CUSTODY_SERIAL}, "transfer_for_customer", CUSTOMER)
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def test_a_store_gun_leaves_at_zero_only_with_a_manager(self):
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.SELLABLE_SERIAL)
+		self.assertIn("store gun", str(ctx.exception))
+		self.assertTrue(self._gun_row(self._start(self.SELLABLE_SERIAL), self.SELLABLE_SERIAL))
+
+	def test_a_clerk_cannot_swap_the_customers_gun_for_a_store_gun(self):
+		"""The 4473 dialog writes the serial picked there onto the $0 line."""
+		from ffl_integrations.fastbound.pos_4473 import _stamp_serials_and_save
+		frappe.db.set_value("FFL Acquisition", {"serial": self.CUSTODY_SERIAL}, "transfer_for_customer", CUSTOMER)
+		with self._as_clerk():
+			ticket = self._start(self.CUSTODY_SERIAL)
+			line = self._gun_row(ticket, self.CUSTODY_SERIAL).name
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				_stamp_serials_and_save(frappe.get_doc("POS Invoice", ticket.name), {line: self.SELLABLE_SERIAL})
+			self.assertIn("store gun", str(ctx.exception))
+			_stamp_serials_and_save(frappe.get_doc("POS Invoice", ticket.name), {line: self.CUSTODY_SERIAL})
+		self.assertTrue(self._gun_row(frappe.get_doc("POS Invoice", ticket.name), self.CUSTODY_SERIAL))
+
+	def test_a_clerk_cannot_turn_a_store_gun_being_sold_into_a_transfer(self):
+		from ffl_integrations.fastbound import pos_4473
+		sale = frappe.new_doc("POS Invoice")
+		sale.update({"customer": CUSTOMER, "company": self.company, "pos_profile": frappe.db.get_value(
+			"POS Opening Entry", {"user": frappe.session.user, "status": "Open", "docstatus": 1}, "pos_profile")})
+		sale.append("items", {"item_code": self.ITEM, "qty": 1, "rate": 500, "price_list_rate": 500,
+			"serial_no": self.SELLABLE_SERIAL, "use_serial_batch_fields": 1, "warehouse": self.sellable})
+		sale.set_missing_values()
+		sale.insert(ignore_permissions=True)
+		with self._as_clerk(), patch.object(pos_4473, "start_4473_for_pos_invoice", return_value={"ok": True}), \
+				self.assertRaises(frappe.ValidationError) as ctx:
+			pos_4473.start_transfer_for_pos_invoice(serials=[self.SELLABLE_SERIAL], fee_item=TRANSFER_FEE_ITEM,
+				fee_amount=25, customer=CUSTOMER, pos_profile="", invoice_name=sale.name)
+		self.assertIn("store gun", str(ctx.exception))
+
+	def test_a_clerk_finishes_a_store_guns_transfer_a_manager_started(self):
+		ticket = self._start(self.SELLABLE_SERIAL)
+		with self._as_clerk():
+			frappe.get_doc("POS Invoice", ticket.name).save(ignore_permissions=True)
+
+	def test_a_store_gun_sold_on_a_transfer_ticket_needs_no_manager(self):
+		frappe.db.set_value("FFL Acquisition", {"serial": self.CUSTODY_SERIAL}, "transfer_for_customer", CUSTOMER)
+		with self._as_clerk():
+			doc = frappe.get_doc("POS Invoice", self._start(self.CUSTODY_SERIAL).name)
+			doc.append("items", {"item_code": self.ITEM, "qty": 1, "rate": 500, "price_list_rate": 500,
+				"serial_no": self.SELLABLE_SERIAL, "use_serial_batch_fields": 1, "warehouse": self.sellable})
+			doc.save(ignore_permissions=True)
+
+	def test_an_unsold_consigned_gun_goes_home_with_its_consignor(self):
+		from ffl_core.acquisition import record_firearm_acquisition
+		record_firearm_acquisition(item_code=self.ITEM, serial=self.SELLABLE_SERIAL, source_type="Individual",
+			source_name=CUSTOMER, source_customer=CUSTOMER, source_id_type="Driver License", source_id_number="D1",
+			cost=0, company=self.company, transaction_type="Consignment")
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.SELLABLE_SERIAL), self.SELLABLE_SERIAL))
+		# One bought by mistake on paper and ticked Consignment on its Serial No afterwards.
+		frappe.db.set_value("FFL Acquisition", {"serial": self.SELLABLE_SERIAL}, "transaction_type", "Purchase")
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError):
+			self._start(self.SELLABLE_SERIAL)
+		frappe.db.set_value("Serial No", self.SELLABLE_SERIAL, {"is_consignment": 1, "consignment_commission_pct": 20})
+		with self._as_clerk():
+			self._start(self.SELLABLE_SERIAL)
+		frappe.db.set_value("FFL Acquisition", {"serial": self.SELLABLE_SERIAL}, "source_customer", self.OWNER)
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.SELLABLE_SERIAL)
+		self.assertIn("store gun", str(ctx.exception))
+
+	def test_a_custody_gun_nobody_was_named_for_goes_out_with_a_clerk(self):
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def test_a_gun_that_left_and_came_back_is_judged_by_its_new_stay(self):
+		"""The customer it was received for the first time collected it; now it is somebody else's."""
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Retail Sale", "company": self.company, "customer": self.OWNER, "item": self.ITEM,
+			"serial": self.CUSTODY_SERIAL, "form_4473_status": "Completed", "nics_status": "Proceed",
+			"manual_override": 1, "override_reason": "collected"}).insert(ignore_permissions=True).submit()
+		self._received_for(CUSTOMER)
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def _saved_as(self, ticket, customer: str) -> None:
+		"""The parked ticket reopened at the register, its customer (and lines) changed, and saved."""
+		doc = frappe.get_doc("POS Invoice", ticket.name)
+		doc.customer = customer
+		if not any(r.serial_no == self.CUSTODY_SERIAL for r in doc.items):
+			doc.append("items", {"item_code": self.ITEM, "qty": 1, "rate": 0, "price_list_rate": 0, "is_free_item": 1,
+				"serial_no": self.CUSTODY_SERIAL, "use_serial_batch_fields": 1, "allow_zero_valuation_rate": 1})
+		doc.save(ignore_permissions=True)
+
+	def test_a_clerk_cannot_hand_the_parked_ticket_to_another_customer(self):
+		frappe.db.set_value("FFL Acquisition", {"serial": self.CUSTODY_SERIAL}, "transfer_for_customer", CUSTOMER)
+		with self._as_clerk():
+			ticket = self._start(self.CUSTODY_SERIAL)
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				self._saved_as(ticket, self.OWNER)
+		self.assertIn(CUSTOMER, str(ctx.exception))
+		self._saved_as(ticket, self.OWNER)   # a manager
+		with self._as_clerk():
+			self._saved_as(ticket, self.OWNER)   # and the clerk finishes it
+
+	def test_a_clerk_cannot_add_it_to_a_transfer_already_parked(self):
+		ticket = self._start(self.SELLABLE_SERIAL)
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._saved_as(ticket, CUSTOMER)
+		self.assertIn(self.OWNER, str(ctx.exception))
+		self._saved_as(ticket, CUSTOMER)
+
+	def _left_by(self, customer: str, transaction_type: str) -> None:
+		from ffl_core.acquisition import record_firearm_acquisition
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		record_firearm_acquisition(item_code=self.ITEM, serial=self.CUSTODY_SERIAL, source_type="Individual",
+			source_name=customer, source_customer=customer, source_id_type="Driver License", source_id_number="D1",
+			cost=0, company=self.company, transaction_type=transaction_type)
+
+	def test_a_gun_left_for_repair_is_its_owners(self):
+		self._left_by(self.OWNER, "Gunsmithing")
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.CUSTODY_SERIAL)
+		self.assertIn(self.OWNER, str(ctx.exception))
+		self._start(self.CUSTODY_SERIAL)
+
+	def test_a_gun_brought_in_to_be_transferred_goes_to_its_buyer(self):
+		"""A private sale through the store: the seller brought the gun, the buyer collects it."""
+		self._left_by(self.OWNER, "Transfer")
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))

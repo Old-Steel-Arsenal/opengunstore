@@ -235,6 +235,8 @@ ext-smoke: ## Extension-layer smoke test against an image: make ext-smoke IMAGE=
 	deploy/prod/tests/test_mcp_deploy.sh
 	deploy/prod/tests/test_prune_images.sh
 	deploy/prod/tests/test_install_new_apps.sh
+	deploy/prod/tests/test_auto_deploy.sh
+	deploy/prod/tests/test_prod_bootstrap.sh
 
 .PHONY: ext-lint ext-new ext-test
 
@@ -299,7 +301,7 @@ dev-upgrade: ## Move this checkout's bench to the latest Frappe + ERPNext + HRMS
 		bench version | grep -E "^(frappe|erpnext|hrms|crm) " \
 	'
 
-dev-pin: ## Move this checkout's bench to the Frappe + ERPNext + HRMS + CRM tags deploy/prod/frappe-refs.env pins, migrate, build CRM (make test refuses a bench off the pins)
+dev-pin: ## Move this checkout's bench to the Frappe + ERPNext + HRMS + CRM tags deploy/prod/frappe-refs.env pins, migrate, build the front ends (make test refuses a bench off the pins)
 	$(COMPOSE) exec -T frappe bash /workspace/scripts/dev_pin.sh $(SITE_NAME)
 
 ci-upgrade-test: ## Simulate a Frappe + ERPNext stable upgrade and re-run tests (run in CI)

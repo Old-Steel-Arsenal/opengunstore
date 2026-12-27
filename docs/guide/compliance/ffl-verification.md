@@ -13,7 +13,7 @@ Every license the store has looked up is kept as an **ATF FFL Record**, named by
 <figcaption>Every license the store has looked up, kept locally and searchable by number.</figcaption>
 </figure>
 
-A record carries **License Type**, **Licensee Name**, **Doing Business As**, the address, **Phone** and **Expiry Date**. Its **Provenance** section shows **Loaded From**, **Loaded At** and **Live-Verified At**. A record loaded in bulk from the ATF's published list was never checked live, so its Live-Verified At is empty.
+A record carries **License Type**, **Licensee Name**, **Doing Business As**, the address, **Phone** and **Expiry Date**. Its **Provenance** section shows **Loaded From**, **Loaded At** and **Live-Verified At**. An empty Live-Verified At means the ATF has not confirmed the license.
 
 <figure markdown>
 ![An ATF FFL Record](../screenshots/atf-ffl-record-form.webp){ .screenshot }
@@ -24,13 +24,13 @@ The library is the destination side of a transfer: a [disposition](bound-book.md
 
 ### Look up a license by number
 
-1. On the ATF FFL Record list, click **+ Lookup by FFL #**. The dialog is **Lookup FFL Record**.
-2. Type the **FFL Number** in the format `1-99-999-99-9X-99999`. Hyphens are optional.
+1. On the ATF FFL Record list, click **Lookup by FFL #**.
+2. Type the **FFL Number**. Hyphens are optional.
 3. Click **Lookup & Save**.
 
 The lookup runs the live ATF check and saves the result. The message names the record and the licensee, green when the status is Verified and orange otherwise.
 
-The same lookup appears in two more places: **Lookup FFL via ATF** on a [disposition](bound-book.md), and a **FFL Dealer? Lookup by FFL #** panel in the quick-add dialog for a new supplier, which fills the supplier from the license.
+The same lookup appears in two more places: **Lookup FFL via ATF** on a draft [disposition](bound-book.md), and **FFL number** with its **Lookup** button in the quick-add dialog for a new supplier, which fills the supplier from the license.
 
 ### Make a customer or supplier from a license
 
@@ -39,7 +39,7 @@ A license on its own is a directory entry, not somebody you can trade with. Unde
 - **Create Dealer Customer**, for a dealer you ship guns to.
 - **Create Supplier**, for a dealer you buy guns from.
 
-Either one creates the party already marked as an FFL dealer, carrying the license number and linked to the record, then opens it. If a party already carries that number, it opens that one instead: "<type> <name> already carries this FFL — opening it."
+Either one creates the party already marked as an FFL dealer, carrying the license number and linked to the record, then opens it. If a party already carries that number, it opens that one instead.
 
 Picking **Business (FFL)** as the buyer on [Build an order](../orders/build-an-order.md) and entering the license also creates the dealer customer.
 
@@ -56,27 +56,29 @@ The Customer and Supplier forms carry an **FFL** button group. It appears only w
 
 Use it when you know the dealer's name but not their number.
 
-1. Click **Search ATF**. The dialog is **Search ATF FFL**.
-2. Type into **FFL # or licensee name**.
-3. Click **Search**. Results list **FFL #**, **Licensee**, **City, State** and **Expiry**.
-4. Click **Pick** on the right row.
+1. Click **Search ATF**.
+2. Type into **FFL # or licensee name** and click **Search**.
+3. Click **Pick** on the right row.
 
-Picking fills in the license number, type, licensee name, licensed premises address and expiry, and sets the status to `Pending`. The message says: "Filled from ATF FFL Record. Click Verify FFL to confirm against the live ATF."
+Picking fills in the license number, type, licensee name, licensed premises address and expiry, and sets the status to `Pending`. Run **Verify FFL** next.
 
-When the store uses the Data Service for lookups, the search also asks the national listing and shows matches before you pick one. If the service cannot be reached, the local library answers alone.
+When the store is connected to the Data Service, the search also asks the national listing and shows matches before you pick one. If the service cannot be reached, the local library answers alone.
 
 ### Verify FFL
 
-This is the step that turns `Pending` into `Verified`.
+This is the step that turns `Pending` into `Verified`. Only a Stock Manager or System Manager sees the button.
 
 1. Open the saved customer or supplier.
 2. Click **Verify FFL**.
 
-The result is stamped on the party: **EZ Check Status**, **EZ Check Last Run**, the licensee name, the licensed address and the expiry date. The message reads "FFL status: Verified" in green, "FFL status: Expired" in orange, or "FFL status: Failed" in red.
+The result is stamped on the party: **EZ Check Status**, **EZ Check Last Run**, the licensee name, the licensed address and the expiry date. **EZ Check Status** is `Pending`, `Verified`, `Failed` or `Expired`.
 
-**EZ Check Status** is `Pending`, `Verified`, `Failed` or `Expired`. A lookup that finds nothing, and a provider that cannot be reached, both land on `Failed`.
+`Failed` has two causes, and the message tells them apart:
 
-Every **Verify FFL** and **Lookup by FFL #** runs a live check. When the ATF or the provider is down, a license looked up before keeps working from the library, but a brand-new number cannot be verified until it is back. Provider and rate-limit settings are on [FFL Settings](../admin/ffl-settings.md).
+- "FFL status: Failed": the ATF does not list the license, and its expiry date is cleared. Ask the dealer for a current license copy.
+- "The ATF did not answer, so the license was not checked. Try again later.": nothing is known yet. Run **Verify FFL** again before you receive from or ship to this dealer.
+
+A new supplier looked up while the ATF does not answer is also stamped `Failed` until **Verify FFL** succeeds. Provider and rate-limit settings are on [FFL Settings](../admin/ffl-settings.md).
 
 ## The shipping rule
 
@@ -86,29 +88,30 @@ A firearm cannot leave the store to a dealer whose license is not verified and u
 |---|---|
 | `No FFL number on file.` | The customer is marked a dealer but has no license number. |
 | `FFL not verified (status: Pending).` | The license was filled in but never verified live. |
-| `FFL not verified (status: Failed).` | The last verification failed. |
+| `FFL not verified (status: Failed).` | The last check found no license, or got no answer. |
 | `FFL expired <date>.` | The license has expired. |
-| `FFL expired (no expiry on file).` | No expiry date is recorded, which counts as blocked. |
+| `The FFL has no expiration date on file.` | No expiry date is recorded, or the ATF no longer lists the license. |
 
 Shipping is stricter than receiving. Receiving accepts `Pending`, so a first purchase from a new supplier is not blocked. Shipping does not, because here the store hands the gun over.
 
-Two more blocks apply to a destination picked on an order:
+Three more blocks can stop a shipment:
 
 - **Destination FFL Address Incomplete**: the license has no street or no valid state. The address is needed to work out sales tax.
 - **Destination FFL Unresolved**: the dealer's FFL number matches no license at all.
+- **Our own license**: the destination is this store. Ring the gun on the register with its 4473, or order it to the store for pickup.
 
-The fix is the same each time. Open the dealer, run **Search ATF** if the address is thin, then **Verify FFL**.
+For all but the last, open the dealer, run **Search ATF** if the address is thin, then **Verify FFL**.
 
 ## C&R (Type 03) collectors
 
 A collector with a Curio & Relic license holds a real FFL, so a C&R-eligible gun can ship to their licensed premises. The ATF directory holds no Type 03 licenses, so **Verify FFL** and **Lookup by FFL #** never find one. You read the license copy instead.
 
-On the order, in **Destination FFL**:
+On the order, in **Ship to**:
 
-1. Tick **C&R (Type 03) — ships to the collector's own license**. The lookup buttons give way to a form.
-2. Type the **C&R License Number** as printed, in the form `1-99-888-03-7C-12345`. A collector who has ordered before fills in the rest from the record on file.
+1. Tick **C&R (Type 03): ships to the collector's own license**. The lookup buttons give way to a form.
+2. Type the **C&R License Number** as printed. A collector who has ordered before fills in the rest from the record on file.
 3. Type or check **License Expires**, **Collector Name**, **Licensed Premises Address**, **City**, **State** and **ZIP** as they appear on the copy.
-4. Click **Use this C&R license**. The message reads "C&R license saved — the order ships to the licensed premises."
+4. Click **Use this C&R license**. The message reads "C&R license saved."
 
 The license is saved to the library with a note naming who read the copy, and becomes the order's destination. The ship-to is the licensed premises, sales tax follows that address, and the gun leaves the bound book as an `FFL Transfer`.
 
@@ -117,7 +120,7 @@ A web order for a collector is checked against the same rules when it is dispose
 | You see | Fix |
 |---|---|
 | `Missing C&R details: …` | Fill in the blank field. |
-| `… is not a Type 03 (Curio & Relic) license — the fourth group must be 03…` | The number is not a collector's license. Check the copy. |
+| `… is not a Type 03 (Curio & Relic) license. The fourth group must be 03…` | The number is not a collector's license. Check the copy. |
 | `C&R license <n> expired on <date>.` | The gun cannot ship to an expired license. |
 | `"<value>" is not a valid US state.` | Fix the state. |
 
@@ -129,7 +132,7 @@ A web order for a collector is checked against the same rules when it is dispose
 | You see | Fix |
 |---|---|
 | **Dealer FFL Not Shippable** | Read the reason, then re-verify the dealer. |
-| `Cannot receive firearm from supplier '<name>' — not registered as FFL Dealer.` | Tick **Is FFL Dealer** on the supplier, run **Search ATF**, then **Verify FFL**. |
+| `Supplier '<name>' is not registered as an FFL dealer.` | Tick **Is FFL Dealer** on the supplier, run **Search ATF**, then **Verify FFL**. |
 | `FFL number '<n>' not found in ATF EZ Check.` | Check the number with the dealer. |
 | `'<value>' doesn't look like an FFL number. Expected format: 1-99-999-99-9X-99999` | Retype it. Hyphens are optional. |
 | `EZ Check provider unavailable: …` or `Data Service: shared EZ Check budget exhausted` | Wait and try again. If it keeps happening, a manager checks [FFL Settings](../admin/ffl-settings.md). |

@@ -2,7 +2,7 @@
 
 For counter staff, when an order on [Pending Orders](pending-orders.md) is ready to move: collect the money, book the guns out, ship the parcel, or hand the goods over at the counter.
 
-Every button below is on the order's card on the **Pending Order** page. A card shows only the buttons its order is allowed, and a greyed-out button has a short line under it saying why.
+Every button below is on the order's card on the **Pending Order** page. When a button is greyed out, the line under the customer's name says why.
 
 ## Collect a payment (Record Payment)
 
@@ -15,7 +15,7 @@ For a counter order sold on account, or one that still owes a balance. Web order
 5. Set **Payment received on** to the day the money arrived, even if that was an earlier day.
 6. Save the payment.
 
-On a store with the card terminal, **Credit Card** runs the terminal for the amount and shows **Card approved — … fully paid.** or **Card approved — … still outstanding.** A declined or cancelled card records nothing. See [Take payment](../counter/payments.md).
+On a store with the card terminal, **Credit Card** runs the terminal for the amount and says whether the order is fully paid or how much is still outstanding. A declined or cancelled card records nothing. See [Take payment](../counter/payments.md).
 
 If the card was already run on the Virtual Terminal or a standalone terminal, tick **Already charged on Virtual Terminal** and enter the approval code instead.
 
@@ -29,8 +29,6 @@ Recording the money is what opens **Dispose**. GunBroker's own "payment received
 4. Check the **Amount**.
 5. Set **Payment received on** to the day the money went into the bank, not the day the envelope arrived.
 
-A check books to the GunBroker deposit account; Credit Card, Zelle and ACH book like a counter order.
-
 A manager can tick **Key in card number (no terminal)** to type the buyer's card on the card processor's payment page. Otherwise take the card on the Virtual Terminal and enter its approval code.
 
 ## Book the guns out (Dispose)
@@ -41,11 +39,12 @@ A manager can tick **Key in card number (no terminal)** to type the buyer's card
 2. Read the dialog: the customer, the receiving dealer with its license expiry, and every serial or item about to be booked.
 3. Compare each serial in the dialog with the gun in your hand.
 4. On a web or GunBroker order with ammunition, optics or parts, answer **Where did these come from?** with the storage location of each line. Leave it blank if you are not sure.
-5. Tick **I've verified the FFL and serial number(s)**.
-6. Confirm.
+5. If the dialog says a web order was refunded, check on WooCommerce that every gun listed still ships.
+6. Tick **I've verified the FFL and the serial numbers**.
+7. Click **Dispose**.
 
 !!! danger "This writes the bound book"
-    Dispose is the entry in your bound book and it goes to FastBound. Read the serials in the dialog against the guns in your hand before you tick the box.
+    Dispose is the entry in your bound book and it goes to FastBound. Never tick the box without the guns in your hand.
 
 A blank location goes on the Not placed list to confirm later. See [Find and move stock](../stock/find-and-move.md). Counter orders do not ask, because the location was picked on Create Order.
 
@@ -53,29 +52,21 @@ What happens next:
 
 - Each gun is in the bound book as a transfer to the receiving dealer, and leaves stock.
 - The record goes to [FastBound](../admin/fastbound.md).
-- The card shows **✓ Disposed**, or moves to its next step.
+- The card shows **Disposed** and moves to its next step, or leaves the page.
 
-A counter order with no receiving license never gets Dispose: there is no transfer to record. When Dispose is greyed out, the line under it says why:
-
-| Line under the button | What to do |
-|---|---|
-| Verify the FFL first. | Verify the license. See [Verify an FFL](../compliance/ffl-verification.md). |
-| Record payment before shipping. | Collect the balance with **Record Payment**. |
-| Awaiting serial from WooCommerce. | Enter the serial on the WooCommerce order. |
-| Serial rejected — correct it on the WooCommerce order. | Correct the serial on WooCommerce. |
-| Counter pickup — hand it over and Mark Picked Up. | Hand it over and use **Mark Picked Up**. |
-| Waiting for ship-to-store goods to arrive. | Wait until the goods are received. |
+A counter order with no receiving license never gets Dispose: there is no transfer to record. When Dispose cannot run yet, the line under the customer's name says why. [Pending Orders](pending-orders.md#the-sections) says what to do about each.
 
 A collector buyer (C&R, Type 03) on a web or GunBroker order gets an extra block in the dialog. See [Web orders](web-orders.md#a-collector-cr-type-03-buyer).
 
 ### The customer has not signed
 
-When an agreement on the order is unsigned, Dispose opens with a red warning, and booking out without the signed acknowledgment is recorded on the order.
+When an agreement on the order is unsigned, Dispose opens with a red warning. Booking out anyway is recorded on the order under your name.
 
-1. Type a reason, if you have one.
-2. Click **Dispose without signature**.
+1. Type a **Reason (optional)**.
+2. Check the serials and tick the box as usual.
+3. Click **Dispose without signature**.
 
-The order's invoice gets a comment naming you, the unsigned agreements and the reason. Once the customer signs, Dispose works as usual and the signed copy is attached.
+Once the customer signs, Dispose works as usual.
 
 ## Ship with ShipStation
 
@@ -86,7 +77,7 @@ The order's invoice gets a comment naming you, the unsigned agreements and the r
 3. Click **Push to ShipStation**.
 4. Buy the label in ShipStation.
 
-Ship is greyed out for an expired FFL, for an unpaid individual's order, and while ship-to-store goods have not arrived. A counter pickup gets no Ship. On a GunBroker row, Ship opens after **Record Payment**, before or after Dispose. Web orders never get Ship: the ShipStation plugin on WooCommerce buys their label.
+Ship is greyed out for an expired FFL, for an unpaid individual's order, and while a serial is missing or goods ordered to the store have not arrived. A counter pickup gets no Ship. On a GunBroker row, Ship opens after **Record Payment**, before or after Dispose. Web orders never get Ship: the ShipStation plugin on WooCommerce buys their label.
 
 ## Mark an order shipped without ShipStation
 
@@ -98,11 +89,11 @@ For a label bought elsewhere, ShipStation switched off, or a license that expire
 
 The order is stamped shipped, any accessories on it leave stock, and the row clears.
 
-Marked before the guns are booked out, it closes the shipping half only. The bound book is not touched, and the row stays with its **Dispose** button. A pickup that still has a gun to hand over is refused: the gun leaves on its pickup ticket.
+Marked before the guns are booked out, it closes the shipping only. The bound book is not touched, and the row stays with its **Dispose** button. A pickup that still has a gun to hand over is refused: the gun leaves on its pickup ticket.
 
 ## Hand a gun over at the counter (Pickup)
 
-For an order the buyer collects here with a gun on it: a web order placed to your own license, or a counter order built with **Pickup in store**. These cannot be disposed, because a transfer to yourself would record an exit that never happened.
+For an order the buyer collects here with a gun on it: a web or GunBroker order placed to your own license, or a counter order built with **Pickup in store**. These cannot be disposed, because a transfer to yourself would record an exit that never happened.
 
 1. Click **Pickup** on the card. A draft register ticket opens for the gun.
 2. Run the [Form 4473](../compliance/4473.md) on that ticket.
@@ -110,36 +101,42 @@ For an order the buyer collects here with a gun on it: a web order placed to you
 
 The button then reads **Open counter order** and returns you to the same draft. A counter pickup's ticket usually opens by itself when the gun is received during an open register shift. See [Hand over a gun on a pickup ticket](../counter/sell-a-gun.md#hand-over-a-gun-on-a-pickup-ticket).
 
-While the ticket cannot open yet, Pickup stays greyed with the reason, for example "The gun ordered to the store has not arrived yet." A web order with no regulated gun finishes on the spot.
+While the ticket cannot open yet, Pickup stays greyed with the reason, for example "The goods ordered to the store have not arrived yet." A web or GunBroker order with no regulated gun finishes on the spot.
 
 ## Place the distributor order
 
-For a counter order with a distributor order still in Draft.
+For an order with a distributor order not placed yet, or one the distributor did not take.
 
 1. Click **Place order** on the card.
-2. Read the confirmation. If the order still owes money, it shows how much and that the balance is collected at pickup.
+2. Read the confirmation. It names each distributor order, and what the customer still owes at pickup.
 3. Confirm.
 
-An order can be placed on a deposit or before anything is paid; the gun is not handed over until the order is settled. A placed order cannot be cancelled from here. A leg that fails stays in Draft, listed under **Some distributor orders were not placed** with its reason.
+A distributor order to the store can be placed on a deposit or before anything is paid; the gun is not handed over until the order is settled. A placed order cannot be cancelled from here.
+
+What could not be sent is listed under **Some distributor orders were not placed** with its reason. When it says the distributor may already have the order, call them first.
 
 ## Serve a line from the shelf
 
-A ship-to-store line still on its way can be served from stock. **Fulfill from local stock (_n_)** shows only when something in stock could serve it. Click it, check what the order needs against what the shelf has, pick the serial for a gun, and confirm. The distributor order stays placed, and its parcel becomes store stock when it lands.
+A ship-to-store line still on its way can be served from stock. **Fulfill from local stock (_n_)** shows only when something in stock, not sold on another order, could serve it. Click it and confirm. For a gun, pick the **Serial** and click **Hold this serial**. The distributor order stays placed, and its parcel becomes store stock when it lands.
 
 ## Fix a distributor leg in trouble
 
-A leg the distributor killed, short-shipped or held past its limit shows in red under **Needs attention**. **Re-source** orders the line again from another distributor. **Cancel line** takes the line off the order through Edit.
+A line the distributor cancelled, sent short, held too long or did not take shows in red under **Needs attention**. The order does not ship until you settle it:
 
-Neither reaches the distributor. Each shows the order number and reference to quote when you phone them. Once the distributor confirms, cancel the distributor order on its own form. See [Order from a distributor](../stock/distributor-orders.md).
+- **Re-source** makes a draft order at another distributor. Place it with **Place order**.
+- **Cancel line** takes the line off the order through Edit.
+- **Fulfill from local stock** serves it from the shelf.
 
-GunBroker cards have no **Edit**, **Cancel Order** or **Mark Shipped**: a GunBroker sale cannot be undone from the seller's side, and tracking goes back to GunBroker by itself.
+If part of the line had already shipped, receive that parcel first. **Re-source** then orders the rest.
+
+None of these reaches the distributor. **Re-source** and **Cancel line** show the order number and reference to quote when you phone them. Once the distributor confirms, cancel the distributor order on its own form. See [Order from a distributor](../stock/distributor-orders.md).
 
 ## Troubleshooting
 
 | You see | Fix |
 |---|---|
-| …: … firearm(s) still have NO disposition — … | You marked it shipped first. Dispose the guns. |
-| … still has a firearm to hand over — complete its pickup ticket (4473) first. | Hand the gun over on its pickup ticket. |
-| … still owes … — collect the balance on the order before handing over the gun. | Collect it in the ticket's **Balance due** box, or with **Record Payment**. |
-| No other house can ship to the store. | Cancel the line, or wait for the distributor to restock. |
+| … is marked shipped, but … not in the bound book yet | You marked it shipped first. Dispose the guns. |
+| … still has a firearm to hand over. Complete its pickup ticket (4473) first. | Hand the gun over on its pickup ticket. |
+| … still owes …. Collect the balance on the order before handing over the gun. | Collect it in the ticket's **Balance due** box, or with **Record Payment**. |
+| No other distributor ships to the store. | Cancel the line, or wait for the distributor to restock. |
 | Terminal not configured | Take the card on the Virtual Terminal, tick **Already charged on Virtual Terminal**, enter the code. |

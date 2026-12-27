@@ -9,7 +9,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.api import crm as crm_api
-from ffl_core.crm import assignments, deals, mail, setup
+from ffl_core.crm import assignments, conversations, deals, mail, setup
 from ffl_core.tests.crm_support import user
 from ffl_core.tests.test_crm_team_mail import (
 	INFO, SALES, TeamMailCase, _assignees, _customer_contact, _pull, _raw, _settings, _stored,
@@ -76,6 +76,70 @@ class TestOnePlace(TeamMailCase):
 		kept = _file(_raw("done-then-back@example.org", SALES))
 		self.assertEqual((kept.reference_doctype, kept.reference_name), ("CRM Deal", deal), "the same conversation")
 		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["status", "deal_owner"]), ("Talking", OWNER))
+
+
+class TestProspectWritesAgain(TeamMailCase):
+	"""Someone who is no Customer: their lead became a deal with their first mail, and stays converted."""
+
+	SENDER = "Pam Prospect <pam-prospect@example.org>"
+
+	def setUp(self):
+		super().setUp()
+		user(OWNER, "Sales User")
+		setup.ensure_done_status()
+		for switch in setup.FOLLOW_UP_SWITCHES:
+			frappe.db.set_single_value(setup.FCRM_SETTINGS, switch, 1)
+		self.lead = _file(_raw(self.SENDER, SALES)).reference_name
+		self.deal = mail._lead_or_its_deal(self.lead)[1]
+
+	def _answered(self, **values) -> None:
+		frappe.db.set_value("CRM Deal", self.deal, {"communication_status": "Replied", **values})
+
+	def _in_inbox(self, deal: str) -> bool:
+		return bool(frappe.get_list("CRM Deal", filters=[*conversations._view_filters("inbox"), ["name", "=", deal]]))
+
+	def test_a_new_mail_on_an_open_deal_waits_in_the_inbox_again(self):
+		self._answered(status="Talking")
+		self.assertFalse(self._in_inbox(self.deal))
+		_file(_raw(self.SENDER, SALES))
+		self.assertEqual(frappe.db.get_value("CRM Deal", self.deal, "communication_status"), "Open")
+		self.assertTrue(self._in_inbox(self.deal))
+		self.assertNoPullErrors()
+
+	def test_a_new_mail_on_a_done_deal_opens_it_and_waits(self):
+		self._answered(status=deals.DONE)
+		_file(_raw(self.SENDER, SALES))
+		self.assertEqual(frappe.db.get_value("CRM Deal", self.deal, "status"), "Talking")
+		self.assertTrue(self._in_inbox(self.deal))
+
+	def test_after_a_won_or_lost_deal_the_next_mail_is_a_new_deal_and_the_one_after_joins_it(self):
+		for status in ("Lost", "Won"):
+			with self.subTest(status):
+				frappe.db.set_value("CRM Deal", self.deal, {"status": status, "communication_status": "Replied"})
+				kept = _file(_raw(self.SENDER, SALES))
+				self.assertEqual(kept.reference_doctype, "CRM Deal")
+				self.assertNotEqual(kept.reference_name, self.deal)
+				self.assertTrue(self._in_inbox(kept.reference_name))
+				self.assertTrue(_assignees("CRM Deal", kept.reference_name), "team mail: shared with the team")
+				self.assertEqual(frappe.db.get_value("CRM Deal", self.deal, "status"), status, "the closed deal stays closed")
+				again = _file(_raw(self.SENDER, SALES))
+				self.assertEqual(again.reference_name, kept.reference_name, "one conversation")
+				self.assertNoPullErrors()
+				self.deal = kept.reference_name
+
+	def test_the_new_deal_goes_to_whoever_had_them_last(self):
+		self._answered(status="Lost", deal_owner=OWNER)
+		kept = _file(_raw(self.SENDER, SALES))
+		self.assertEqual(frappe.db.get_value("CRM Deal", kept.reference_name, "deal_owner"), OWNER)
+
+	def test_an_older_mail_filed_late_does_not_change_who_waits(self):
+		self._answered()
+		frappe.get_doc({"doctype": "Communication", "communication_type": "Communication", "communication_medium": "Email",
+			"sent_or_received": "Sent", "subject": "Yes", "sender": SALES, "recipients": "pam-prospect@example.org",
+			"reference_doctype": "CRM Deal", "reference_name": self.deal}).insert(ignore_permissions=True)
+		first = frappe.get_doc("Communication", {"reference_doctype": "CRM Lead", "reference_name": self.lead})
+		first.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("CRM Deal", self.deal, "communication_status"), "Replied")
 
 
 class TestClose(TeamMailCase):

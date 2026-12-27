@@ -13,6 +13,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import frappe
+from frappe.email.doctype.email_queue.email_queue import QueueBuilder
 from frappe.utils import add_days, get_datetime, get_system_timezone, now_datetime
 
 from ffl_core.crm import mail
@@ -187,6 +188,36 @@ class TestFiling(SentMailCase):
 		self.assertFalse(frappe.db.get_value("CRM Lead", lead, "lead_owner"))
 		self.assertTrue(_shared("CRM Lead", lead))
 
+	def test_an_answer_to_a_prospects_first_mail_answers_and_takes_the_deal_their_lead_became(self):
+		lead, question = self._team_lead()
+		deal = mail._lead_or_its_deal(lead)[1]
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Open", None))
+		frappe.db.set_value("Communication", _stored(question)[0].name, "creation", add_days(now_datetime(), -1),
+			update_modified=False)
+		raw = _sent("jane@example.org", in_reply_to=_id(question))
+		_check(STAFF_A, SentIMAP({11: raw}))
+		self.assertTrue(_filed(raw))
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Replied", STAFF_USER))
+		self.assertNothingSent()
+		# Her answer to that mail is on the lead's thread too: the deal waits again, its owner kept.
+		answer = _raw("Jane Buyer <jane@example.org>", SALES, in_reply_to=_id(raw))
+		with patch("frappe.core.doctype.communication.communication.Communication.send_email"):
+			_pull(INFO, (answer, 71))
+		self.assertTrue(_stored(answer))
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Open", STAFF_USER))
+		self.assertNoPullErrors()
+
+	def test_a_mail_to_a_prospect_whose_deal_is_lost_is_a_new_deal(self):
+		lead, _question = self._team_lead()
+		lost = mail._lead_or_its_deal(lead)[1]
+		frappe.db.set_value("CRM Deal", lost, "status", "Lost")
+		raw = _sent("Jane Buyer <jane@example.org>")
+		_check(STAFF_A, SentIMAP({12: raw}))
+		[comm] = _filed(raw)
+		self.assertEqual(comm.reference_doctype, "CRM Deal")
+		self.assertNotEqual(comm.reference_name, lost)
+		self.assertEqual(frappe.db.get_value("CRM Deal", comm.reference_name, "deal_owner"), STAFF_USER)
+
 	def test_a_customer_recipient_goes_on_their_open_deal(self):
 		_customer_contact("known@example.org")
 		raw = _sent("colleague@example.com, Known <known@example.org>")
@@ -240,6 +271,28 @@ class TestFiling(SentMailCase):
 		normal = _sent("jane@example.org", in_reply_to=_id(question), headers={"Auto-Submitted": "no"})
 		_check(STAFF_A, SentIMAP({200: normal}))
 		self.assertEqual(_filed(normal)[0].reference_name, lead)
+
+	def test_a_mail_the_pos_sent_itself_is_never_filed(self):
+		"""A receipt leaves through the team mailbox, so its mail service keeps a copy in Sent. Built by Frappe's own
+		mail queue, as ``receipts.py`` queues it."""
+		lead, _question = self._team_lead()
+		deal = mail._lead_or_its_deal(lead)[1]
+		_customer_contact("known@example.org")
+		counts = {d: frappe.db.count(d) for d in ("Communication", "CRM Lead", "CRM Deal")}
+		frappe.db.set_value("Email Account", INFO, {"enable_outgoing": 1, "smtp_server": "smtp.example.com",
+			"smtp_port": 587}, update_modified=False)
+		frappe.local.outgoing_email_account = {}
+		mails = {}
+		for uid, to in enumerate(("jane@example.org", "known@example.org", "walkin@example.org"), 300):
+			queued = QueueBuilder(recipients=[to], sender=ADDRESS[INFO], subject="Receipt for your purchase",
+				message="<p>Thank you.</p>", reference_doctype="Sales Invoice", reference_name="SI-TEST").process(send_now=False)
+			mails[uid] = queued.message.replace("<!--recipient-->", to).encode()   # as Frappe puts it in on sending
+			queued.delete(ignore_permissions=True)   # Frappe clears old rows; the mail stays in Sent
+		_check(INFO, SentIMAP(mails))
+		self.assertEqual({d: frappe.db.count(d) for d in counts}, counts)
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, "communication_status"), "Open", "she still waits for an answer")
+		self.assertEqual(frappe.db.get_global(mail.SENT_PLACE + INFO), "7:302", "passed over, not read again")
+		self.assertNoPullErrors()
 
 	def test_a_collectors_mail_to_someone_new_is_a_shared_lead_without_owner(self):
 		_settings(category_rules=[{"domain": "brand.example.net", "category": mail._ensure_category("Vendor")}])

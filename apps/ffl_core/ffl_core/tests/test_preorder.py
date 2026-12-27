@@ -355,7 +355,7 @@ class Money(_Base):
 			inv.flags.ignore_permissions = True
 			return inv
 
-		with self.subTest("from the item list"), self.assertRaisesRegex(frappe.ValidationError, "comes from its pre-order"):
+		with self.subTest("from the item list"), self.assertRaisesRegex(frappe.ValidationError, "added with Take payment"):
 			ticket(self.cust, {"item_code": PREORDER_ITEM, "qty": 1, "rate": 100}).insert()
 		with self.subTest("another customer"), self.assertRaisesRegex(frappe.ValidationError, "another customer"):
 			ticket(_customer(), dict(line)).insert()
@@ -395,7 +395,7 @@ class Money(_Base):
 		with self.assertRaisesRegex(frappe.ValidationError, "can still be pre-ordered"):
 			preorder.create_preorder({"customer": self.cust, "items": [{"item_code": GUN, "qty": 1, "rate": 1000}]})
 		self.assertEqual(frappe.db.get_value("Item", GUN, AVAILABLE_FIELD), 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "one unit per line"):
+		with self.assertRaisesRegex(frappe.ValidationError, "on its own line, quantity 1"):
 			self._preorder(qty=2, available=5)
 		with self.assertRaises(frappe.ValidationError):
 			self._preorder(item=PREORDER_ITEM, available=5)
@@ -423,8 +423,45 @@ class Money(_Base):
 			inv.insert()
 			_checkout(inv.name)
 		from ffl_core.api.manual_order import _validate_items
-		with self.assertRaisesRegex(frappe.ValidationError, "exactly one serial"):
+		with self.assertRaisesRegex(frappe.ValidationError, "with one serial"):
 			_validate_items([{"item_code": GUN, "qty": 1, "rate": 1000}], customer=self.cust)
+
+	def test_the_total_is_taxed_here_whatever_address_the_customer_has(self):
+		"""The customer collects in the store: an out-of-state Shipping address on file does not
+		take the sales tax off what the pre-order says is owed."""
+		from ffl_core.setup import tax
+
+		tax.ensure()   # the 0% out-of-state template
+		frappe.get_doc({"doctype": "Address", "address_title": self.cust, "address_type": "Shipping",
+			"address_line1": "1 Strip Blvd", "city": "Las Vegas", "state": "NV", "pincode": "89101",
+			"country": "United States", "is_shipping_address": 1,
+			"links": [{"link_doctype": "Customer", "link_name": self.cust}]}).insert(ignore_permissions=True)
+		doc = frappe.get_doc("Sales Order", self._preorder())
+		self.assertEqual((doc.taxes_and_charges, flt(doc.grand_total)), (self.template, 1082.5))
+		self.assertFalse(doc.shipping_address_name)
+
+	def test_the_exemption_ticked_on_create_order_and_the_draft_it_came_from(self):
+		"""Create Order's own box decides for this order and is kept on the buyer, as for any other
+		order; a payload without it leaves the buyer's standing exemption alone. The draft is used up."""
+		from ffl_core.api.manual_order import save_order_draft
+
+		def order(**extra) -> float:
+			frappe.db.set_value("Item", GUN, AVAILABLE_FIELD, 1)
+			return flt(preorder.create_preorder({"customer": self.cust,
+				"items": [{"item_code": GUN, "qty": 1, "rate": 1000}], **extra})["grand_total"])
+
+		def on_file():
+			return frappe.db.get_value("Customer", self.cust, ["is_tax_exempt", "tax_exemption_certificate"])
+
+		draft, other = (save_order_draft({"customer": self.cust, "items": []})["name"] for _i in range(2))
+		self.assertEqual(order(tax_exempt=1, tax_certificate="/private/files/resale.pdf", draft=draft), 1000)
+		self.assertEqual(on_file(), (1, "/private/files/resale.pdf"))
+		self.assertFalse(frappe.db.exists("Create Order Draft", draft))
+		self.assertTrue(frappe.db.exists("Create Order Draft", other))
+		self.assertEqual(order(), 1000, "the standing exemption")
+		self.assertEqual(on_file()[0], 1)
+		self.assertEqual(order(tax_exempt=0), 1082.5)
+		self.assertEqual(on_file(), (0, "/private/files/resale.pdf"))
 
 	def test_the_queue(self):
 		so = self._preorder()
@@ -441,6 +478,29 @@ class Money(_Base):
 		self.assertEqual((row["stage"], row["cancelled"], len(row["drafts"]["refunds"])), ("blocked", True, 1))
 		_checkout(row["drafts"]["refunds"][0])
 		self.assertFalse([r for r in preorder.list_preorders(customer=self.cust) if r["sales_order"] == so])
+
+	def test_a_cancelled_preorder_cannot_be_amended(self):
+		"""The Desk's Amend copies every field, the pre-order mark too, and takes no slots: the amended
+		order would be promised units the count still offers, and give back units it never took."""
+		so = self._preorder(qty=2, item=ACC, rate=50, available=5)
+		doc = frappe.get_doc("Sales Order", so)
+		doc.cancel()
+		amended = frappe.copy_doc(doc, ignore_no_copy=True)
+		amended.update({"amended_from": so, "docstatus": 0, preorder.FLAG_FIELD: 1})
+		with self.assertRaisesRegex(frappe.ValidationError, "Take a new pre-order in Create Order"):
+			amended.insert()
+		self.assertEqual(frappe.db.get_value("Item", ACC, AVAILABLE_FIELD), 5)
+
+	def test_an_ordinary_sales_order_still_amends(self):
+		so = frappe.get_doc({"doctype": "Sales Order", "company": COMPANY, "customer": self.cust,
+			"delivery_date": add_days(nowdate(), 7), "items": [{"item_code": SVC, "qty": 1, "rate": 20}]})
+		so.insert()
+		so.submit()
+		so.cancel()
+		amended = frappe.copy_doc(so)
+		amended.update({"amended_from": so.name, "docstatus": 0})
+		amended.insert()
+		self.assertEqual(amended.amended_from, so.name)
 
 	def test_a_cancelled_order_without_money_gives_back_from_the_form(self):
 		so = self._preorder(available=2)
@@ -498,7 +558,7 @@ class Review(_Base):
 		self.assertEqual(preorder.held(so), 60)
 		self.assertEqual(deposits.refundable_payments(deposits.PREORDER, so), [])
 		self.assertEqual(preorder.cancel_preorder(so, "No")["refunds"], [])
-		with self.assertRaisesRegex(frappe.ValidationError, "returned only once"):
+		with self.assertRaisesRegex(frappe.ValidationError, "return a line only once"):
 			preorder.refund_preorder(so)
 		self.assertEqual(preorder.held(so), 60)
 

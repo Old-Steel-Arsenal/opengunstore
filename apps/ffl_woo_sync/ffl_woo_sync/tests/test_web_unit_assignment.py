@@ -186,6 +186,21 @@ class RefusalsChangeNothing(UnitAssignCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.assign(order, gun)
 
+	def test_a_gun_whose_4473_is_done_on_the_pickup_ticket_stays(self):
+		"""The bound-book entry names the ticket until it is submitted, and the web order only then."""
+		order, gun, other = _order(), self.sn(1), self.sn(2)
+		self.assign(order, gun)
+		ticket, entry = f"UP-T-{order.name}", f"UP-D-{order.name}"
+		frappe.get_doc({"doctype": "POS Invoice", "name": ticket, "woo_online_order": order.name}).db_insert()
+		frappe.get_doc({"doctype": "FFL Disposition", "name": entry, "docstatus": 1, "serial": gun,
+			"linked_pos_invoice": ticket}).db_insert()
+		for change in (other, ""):
+			with self.assertRaisesRegex(frappe.ValidationError, "Redo 4473"):
+				self.assign(order, change)
+		frappe.db.set_value("FFL Disposition", entry, "docstatus", 2)
+		self.assign(order, other)
+		self.assertEqual(_held_by(other), order.name)
+
 	def test_an_order_no_longer_pending_is_refused(self):
 		gun = self.sn(1)
 		order = _order()

@@ -87,7 +87,8 @@ def full_sync(account) -> bool:
 	return bool(account.get("use_imap")) and account.get("email_sync_option") == "ALL"
 
 
-FULL_SYNC_NEEDED = "{0} must use IMAP and sync all mail (not only unread) to bring mail into CRM: other mail it leaves out would be marked read, or deleted from the mail server."
+FULL_SYNC_NEEDED = ("{0} must use IMAP and sync all mail to bring mail into CRM. Otherwise mail it leaves out is "
+	"marked read, or deleted from the mail server.")
 
 
 def require_full_sync(doc, method=None):

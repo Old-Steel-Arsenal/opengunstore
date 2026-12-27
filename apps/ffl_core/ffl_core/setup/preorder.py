@@ -84,8 +84,7 @@ def ensure() -> dict:
 		for company in frappe.get_all("Company", pluck="name"):
 			out["accounts"] += int(bool(customer_deposits._ensure_account(company, ACCOUNT_TITLE)))
 		out["items"] += gunsmith._ensure_item(PREORDER_ITEM, "Pre-order Payment",
-			"Money paid towards a pre-order, held for the customer until the goods are handed over (a liability, "
-			"not a sale). Locked to its pre-order; added only from the pre-order.")
+			"Money held for a customer until the pre-order is handed over. Added only from the pre-order.")
 		out["defaults"] = gunsmith._ensure_deposit_defaults(PREORDER_ITEM, ACCOUNT_TITLE)
 		locked_lines.ensure()
 		commit()

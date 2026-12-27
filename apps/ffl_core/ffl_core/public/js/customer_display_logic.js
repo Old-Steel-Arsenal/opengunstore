@@ -35,11 +35,15 @@
 				amount: flt(it.amount),
 			};
 		});
+		// The rows add up from top to bottom: lines - discount + tax = total. ERPNext's net_total already has
+		// the discount taken off, and its discount_amount may be counted with tax.
+		var discounted = flt(doc.discount_amount) !== 0;
 		return {
+			submitted: parseInt(doc.docstatus, 10) === 1,
 			items: items,
 			totals: {
-				subtotal: flt(doc.net_total),
-				discount: flt(doc.discount_amount),
+				subtotal: discounted ? flt(doc.total) : flt(doc.net_total),
+				discount: discounted ? Math.round((flt(doc.total) - flt(doc.net_total)) * 100) / 100 : 0,
 				tax: flt(doc.total_taxes_and_charges),
 				grand_total: flt(doc.grand_total),
 			},
@@ -58,14 +62,11 @@
 	// would cut the thank-you short (the next poll would re-broadcast). A bare
 	// cart clear that never paid goes straight to welcome.
 	//
-	// "payment" is gated on paid_amount > 0. In the default POS config paid_amount
-	// is only seeded (to the grand total) at checkout, so this reliably means the
-	// cashier reached the payment screen. A flow that sets a partial paid_amount
-	// while the cart screen is still up (e.g. loyalty redemption) would show the
-	// pay-block early — revisit this gate if such a flow is added.
-	function deriveStage(prevStage, snapshot) {
+	// ERPNext pre-fills paid_amount with the total from the first line on, so "payment" also needs the
+	// payment screen up (onPaymentScreen; left out counts as up) or the sale submitted, which hides it.
+	function deriveStage(prevStage, snapshot, onPaymentScreen) {
 		if (snapshot.items.length > 0) {
-			return snapshot.payment.paid > 0 ? 'payment' : 'cart';
+			return snapshot.payment.paid > 0 && (onPaymentScreen !== false || snapshot.submitted) ? 'payment' : 'cart';
 		}
 		if (prevStage === 'payment' || prevStage === 'thankyou') return 'thankyou';
 		return 'welcome';

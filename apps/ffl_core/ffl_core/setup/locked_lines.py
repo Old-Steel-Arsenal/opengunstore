@@ -47,8 +47,8 @@ _ROW_FIELDS = {
 			"label": "Locked Rate",
 			"read_only": 1,
 			"no_copy": 0,
-			"description": "Amount this line is locked to (trade-in credit, deposit); "
-				"the invoice pins rate to it on every save.",
+			"description": "The amount this line is locked to (trade-in credit or deposit). The invoice sets the "
+				"rate to it on every save.",
 			"insert_after": "rate",
 		}
 	]
@@ -135,6 +135,8 @@ def on_price_list_update(doc, method: str | None = None) -> None:
 		return
 	try:
 		ensure_price_tombstones()
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title="locked_lines: tombstones for a new price list failed",
 			message=frappe.get_traceback())

@@ -111,7 +111,7 @@ class ChargesNameTheirReader(_Readers):
 		client = cc.from_settings.return_value
 		_list_readers(FRONT, RANGE, OLD + (0,))
 		inv = self._pos_invoice(self._customer())
-		available = "Available card readers: Front counter, Range desk."
+		available = "Available: Front counter, Range desk."
 		for reader, exc in ((None, CardReaderRequired), ("Back room", CardReaderUnavailable),   # switched off
 				("Garage", CardReaderUnavailable)):                                             # never listed
 			with self.assertRaises(exc) as ctx:

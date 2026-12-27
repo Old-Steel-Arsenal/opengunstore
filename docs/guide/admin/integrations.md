@@ -101,6 +101,7 @@ Connects to RSR Group's ordering interface and holds the freight rates the order
 | **Allow live orders** | The ordering master switch, off by default |
 | **Dealer account #** | The account for stocking and procure-to-store orders |
 | **Dealer API password** | Its password |
+| **Fulfillment account #**, **Fulfillment API password** | For drop-ship orders. Blank turns them off |
 | **API base URL** | Under **Advanced**. RSR's production server by default |
 
 While **Allow live orders** is off, nothing is sent to RSR and the catalog still syncs. RSR's test environment is test.rsrgroup.com.
@@ -111,7 +112,7 @@ A **Catalog feed (local catalog)** section shows only when Data Service Settings
 
 | Field | What it is |
 |---|---|
-| **Flag a hold after (days)** | When an order RSR is holding raises an alert |
+| **Flag a hold after (days)** | When an order RSR is holding needs attention on Pending Order |
 | **POS indicator** | The code RSR assigned to this integration |
 | **Order email** | The shop's email. RSR requires it, and orders fail while it is blank |
 
@@ -151,7 +152,7 @@ Connects to Sports South's ordering services: the account, what goes out with ea
 | Field | What it is |
 |---|---|
 | **Allow live orders** | The master switch, off by default |
-| **Sandbox mode** | Sends orders to Sports South's test environment (Source 99994) |
+| **Sandbox mode** | Sends orders to Sports South's test system |
 | **Account number** | Your account number, also the API user name and Source |
 | **API user name** | Blank uses the account number |
 | **API password** | The credential |
@@ -159,7 +160,7 @@ Connects to Sports South's ordering services: the account, what goes out with ea
 
 While **Allow live orders** is off, nothing reaches the ordering API and the catalog still syncs. A blue banner shows while sandbox ordering is on. With **Allow live orders** on, the form will not save without **Account number** and **API password**.
 
-**Ordering tab.** **Flag a hold after (days)** sets when an order the house is holding raises an alert. The tab has five sections.
+**Ordering tab.** **Flag a hold after (days)** sets when an order the house is holding needs attention on Pending Order.
 
 **FFL email and sales message.**
 
@@ -173,7 +174,7 @@ While **Allow live orders** is off, nothing reaches the ordering API and the cat
 - **2-Day Air ship code** defaults to 2 and goes on any order with a handgun, because handguns ship by air only. N is Next-Day Air.
 - **Accessory / ammunition orders ship Ground Economy** sends non-gun orders by discount carrier for $7.95, with no claims, traces, address changes or intercepts.
 
-**Firearm orders — delivery options** and **Accessory / ammunition orders — delivery options.** **Signature**, **Adult signature** and **Insurance** for each kind of order, all off by default. Without insurance, carrier claims cap at $100.
+**Delivery options for firearm orders** and **Delivery options for accessory and ammunition orders.** **Signature**, **Adult signature** and **Insurance** for each kind of order, all off by default. Without insurance, carrier claims cap at $100.
 
 **Price check.** Sports South charges its current price, not the price on the order. **Alert when the filled price exceeds the quote by** sends an alert past that difference, 2% by default.
 
@@ -188,7 +189,7 @@ Fill in any field and the whole section becomes the destination, never mixed wit
 
 **Freight tab.** Estimates only: the freight on Sports South's invoice replaces them once the parcel ships.
 
-- The first section holds one flat rate per service, from **Handgun, 2-Day Air** to **Next-Day Air**.
+- **Flat-rate shipping estimates** holds one rate per service, from **Handgun, 2-Day Air** to **Next-Day Air**.
 - **Per-order fees** holds **Signature**, **Adult signature**, **Insurance, % of order** and **Insurance minimum**. Each is added when the matching delivery option on the Ordering tab is ticked.
 - **Shipped to the store** holds the rule for orders to the shop.
 
@@ -207,7 +208,7 @@ Those are the defaults. An order holding both pays the higher charge, and only t
 |---|---|
 | Sports South Settings: the ship-to address override (Ordering tab) is incomplete | Complete the override, or clear every field |
 | The company address of … is incomplete | Complete the company's address, or fill in the override |
-| Ground ship code is empty — placement fails until it is set | Enter G for Ground and 2 for 2-Day Air |
+| Ground ship code is empty. Orders cannot be placed until it is set | Enter G for Ground and 2 for 2-Day Air |
 | Automatic FFL emails need a Sports South fulfillment email address | Enter the address, or untick the automatic email |
 
 The first two appear in the **Error** field of a Sports South distributor order that failed to place.
@@ -267,21 +268,21 @@ Connects to ShipStation for outbound labels and tracking. See [Ship or hand over
 
 <figure markdown>
 ![ShipStation Settings](../screenshots/settings-shipstation.webp){ .screenshot }
-<figcaption>Status, credentials and shipping defaults.</figcaption>
+<figcaption>The Connection tab, with Shipping Defaults under the API key.</figcaption>
 </figure>
 
-| Section | Field | What it is |
+| Tab | Field | What it is |
 |---|---|---|
-| Status | **Enabled** | The switch for the **Ship** button on Pending Orders. Leave it off until Test Connection passes |
-| Status | **Sandbox Mode** | Points at the test host |
-| Credentials | **API Key** | The ShipStation V2 key. Sandbox keys start with `TEST_` |
-| Credentials | **Base URL Override** | The V2 endpoint by default |
-| Credentials | **Request Timeout (s)** | 30 by default |
-| Shipping Defaults | **Store ID** | The ShipStation store orders are created under |
-| Shipping Defaults | **Ship-From Warehouse ID** | The store's origin address in ShipStation |
-| Shipping Defaults | **Default Parcel Weight (oz)** | Used when an item has no weight, 16 by default |
+| Connection | **Enabled** | The switch for the **Ship** button on Pending Orders. Leave it off until Test Connection passes |
+| Connection | **API Key** | The ShipStation V2 key. Sandbox keys start with `TEST_` |
+| Connection | **Sandbox Mode** | Tick it with a sandbox key |
+| Connection | **Store ID** | The ShipStation store orders are created under |
+| Connection | **Ship-From Warehouse ID** | The store's origin address in ShipStation |
+| Connection | **Default Parcel Weight (oz)** | Used when an item has no weight, 16 by default |
+| Advanced | **Base URL Override** | Leave it as it is |
+| Advanced | **Request Timeout (s)** | 30 by default |
 
-**Buttons.** **Test Connection** under the **ShipStation** menu on the toolbar. This page has no last-error field. Failures land in the error log and the alert email.
+**Buttons.** **Test Connection** on the toolbar. With **Ship-From Warehouse ID** blank, it lists the warehouses to copy one from. This page has no last-error field. Failures land in the error log and the alert email.
 
 ## GunBroker Settings
 
@@ -299,7 +300,7 @@ Connects to the GunBroker marketplace for listings and orders. See [List a gun o
 **Listings tab.** The defaults used when a gun is sent up:
 
 - **Ship-from ZIP**, **Country**, **Duration (days, fixed price)**, **Auto-relist (fixed price)**, **Inspection period**, **FFL required**, **Ships internationally** and **Photos per listing**.
-- Either the account's own excluded states or an explicit **Excluded states** list.
+- **Use account's excluded states**, on by default. Untick it to type an **Excluded states** list, which is then added to each Item's own **State Restrictions**.
 - Auction defaults: **Listing type offered**, **Auction length (days)** and **Auto-relist (auction)**.
 - Shipping defaults: who pays, and fallback rates for long guns, handguns and accessories, used when a listing has no rate. A long-gun rate of zero makes the system refuse the listing.
 - Payment methods, as tick boxes. Personal check and card checkout are off by default.
@@ -310,7 +311,7 @@ Connects to the GunBroker marketplace for listings and orders. See [List a gun o
 
 **Advanced tab.** **Scheduled sync** switches the order poll and listing sweeps on. It also holds **Auto-acknowledge orders**, **Paid-not-shipped alert (days)** at 7, **End listings via** and a one-time **Re-read orders since** back-fill.
 
-The API section on the same tab holds the request timeout, the counter check budget, page size and a base URL override for testing.
+The API section on the same tab holds the request timeout, **Counter check time limit (s)**, page size and a base URL override for testing.
 
 **Buttons.** **Test Connection** on the toolbar, and **Fetch Listing Defaults** to pull the account's own listing settings down. Both show only once **Enable GunBroker** is ticked; otherwise every call would answer "GunBroker is switched off".
 
@@ -341,14 +342,21 @@ Leave **Outbound status webhook secret** blank unless an extension you installed
 |---|---|---|
 | **Enable sync** | Off | The master switch for push, reconcile and audit |
 | **Reconcile frequency** | Daily | Every 2 Hours, Daily, Weekly or Disabled |
-| **Follow the catalog category tree** | On | Website categories follow the shared category list |
 | **Request Timeout (s)** | 30 | |
+| **Follow the catalog category tree** | On | Website categories follow the shared category list |
+| **Excise tax rate IDs** | Blank | California only: the web store's tax rates that charge excise |
 
 While **Enable sync** is off, nothing is pushed, reconciled or audited, and the **Web orders** row leaves the sidebar. With **Follow the catalog category tree** on, a product push sets its category from the shared list (see [Data Service Settings](#data-service-settings)). Untick it to leave the website's categories alone.
 
-**Status tab.** **Last push**, **Items pushed**, **Last reconcile**, **Last order audit** and **Last error** are read-only. Last order audit is the daily check for web orders missing from the POS.
+**Excise tax rate IDs.** A California store enters the ID of every web store tax rate that charges the firearm and ammunition excise, separated by commas. The web store's tax is then booked on two accounts, sales tax and excise.
 
-**Buttons.** **Test Connection** on the toolbar reads one product with the saved credentials and writes nothing. Press it after every change here. Push, delist and reconcile run from the item and gun forms and the scheduled jobs. When something is wrong, read **Last error** on the Status tab.
+While it is blank in a store with an excise account, a web order taxed at two or more rates cannot be picked up and its invoice stays a draft. The System Managers get one task that names each rate and its ID. Once the field is filled in, the POS books those drafts by itself within a few hours.
+
+**Status tab.** **Last push**, **Items pushed**, **Last reconcile**, **Last order audit** and **Last error** are read-only. Last order audit is the daily check for web orders the POS missed. **Connect** holds the result of the **Connect** button.
+
+**Buttons.** **Test Connection** on the toolbar reads one product with the saved credentials and writes nothing. Press it after every change here. **Connect** opens the web store's own approval page, then fills in the key, the secrets and the webhooks, replacing the ones in use.
+
+Push, delist and reconcile run from the item and gun forms and the scheduled jobs. When something is wrong, read **Last error** on the Status tab.
 
 ## Data Service Settings
 
@@ -381,7 +389,7 @@ The full result is under **Last report**. While anything could not be linked, an
 
 <figure markdown>
 ![Data Service Settings, Categories tab](../screenshots/settings-data-service-categories.webp){ .screenshot }
-<figcaption>The Categories tab: the mirror's mode, its last run and its report.</figcaption>
+<figcaption>The Categories tab: the mode, how many could not be linked, and the last run. Open **Last report** for the list.</figcaption>
 </figure>
 
-**Buttons.** **Test Connection** on the toolbar checks the catalog for every enabled distributor and shows one line per house. Under **Categories**, **Run category mirror** runs the mirror now in its current mode, and its report lands on the Categories tab.
+**Buttons.** **Test Connection** on the toolbar checks the catalog for every enabled distributor and shows one line per house. Under **Categories**, **Run category mirror** runs the mirror now in its current mode. Its report appears on the Categories tab.

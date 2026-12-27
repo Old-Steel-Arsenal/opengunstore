@@ -3,7 +3,7 @@
  "creation": "2026-09-30 23:30:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
- "description": "Switch the MCP servers that AI assistants (Claude, ChatGPT and other MCP clients) connect to on or off. Every call made through them is recorded in Connector Audit Log.",
+ "description": "The MCP servers AI assistants connect to.",
  "field_order": [
   "connector_tab",
   "enable_cpa",
@@ -29,7 +29,7 @@
    "fieldtype": "Check",
    "default": "0",
    "label": "Enable Read-only MCP Server",
-   "description": "Lets signed-in users read POS data from an AI assistant with their own permissions; nothing can be changed through it."
+   "description": "Staff read POS data within their own permissions."
   },
   {
    "fieldname": "cpa_url",
@@ -37,7 +37,7 @@
    "read_only": 1,
    "label": "Read-only MCP Server URL",
    "depends_on": "enable_cpa",
-   "description": "Add this URL as a connector in Claude or ChatGPT, then sign in with your POS account."
+   "description": "Add it as a connector in Claude or ChatGPT and sign in with your POS account."
   },
   {
    "fieldname": "cpa_claude_code",
@@ -45,7 +45,7 @@
    "read_only": 1,
    "depends_on": "enable_cpa",
    "label": "Claude Code Command (Read-only)",
-   "description": "Run this in a terminal, then open /mcp in Claude Code and choose Authenticate to sign in."
+   "description": "Then open /mcp in Claude Code and choose Authenticate."
   },
   {
    "fieldname": "column_break_1",
@@ -56,7 +56,7 @@
    "fieldtype": "Check",
    "default": "0",
    "label": "Enable Full MCP Server",
-   "description": "Lets signed-in users also change data from an AI assistant (payments, orders, listings), limited to what their own POS role allows."
+   "description": "Staff also change payments, orders and listings within their own permissions."
   },
   {
    "fieldname": "full_url",
@@ -64,7 +64,7 @@
    "read_only": 1,
    "label": "Full MCP Server URL",
    "depends_on": "enable_full",
-   "description": "Add this URL as a connector in Claude or ChatGPT, then sign in with your POS account."
+   "description": "Add it as a connector in Claude or ChatGPT and sign in with your POS account."
   },
   {
    "fieldname": "full_claude_code",
@@ -72,7 +72,7 @@
    "read_only": 1,
    "depends_on": "enable_full",
    "label": "Claude Code Command (Full)",
-   "description": "Run this in a terminal, then open /mcp in Claude Code and choose Authenticate to sign in."
+   "description": "Then open /mcp in Claude Code and choose Authenticate."
   },
   {
    "fieldname": "column_break_2",
@@ -83,7 +83,7 @@
    "fieldtype": "Check",
    "default": "0",
    "label": "Enable Website MCP Server",
-   "description": "Lets staff with a website role work on the store's website from an AI assistant. Website Connector Viewer can read. Website Connector Manager can also make the changes this store's website server is set up for."
+   "description": "The Website Connector Viewer role reads the website. Website Connector Manager also changes it."
   },
   {
    "fieldname": "web_ro_url",
@@ -102,7 +102,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-13 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "MCP Settings",

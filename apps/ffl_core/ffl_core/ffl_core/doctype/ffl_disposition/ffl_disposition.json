@@ -24,6 +24,7 @@
   "column_break_2",
   "sales_invoice",
   "sales_order",
+  "purchase_receipt",
   "section_compliance",
   "form_4473_status",
   "nics_status",
@@ -60,7 +61,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Disposition Type",
-   "options": "Retail Sale\nFFL Transfer\nReturn\nScrap\nGunsmithing\nDealer Transfer\nNFA",
+   "options": "\nRetail Sale\nFFL Transfer\nReturn\nScrap\nDestroyed\nGunsmithing\nDealer Transfer\nNFA",
    "reqd": 1
   },
   {
@@ -85,7 +86,7 @@
   },
   {
    "depends_on": "eval:['FFL Transfer','Dealer Transfer','Return'].includes(doc.disposition_type)",
-   "description": "Use the Lookup FFL via ATF button to add a dealer that is not in the list.",
+   "description": "If the dealer is not in the list, use Lookup FFL via ATF.",
    "fieldname": "destination_ffl",
    "fieldtype": "Link",
    "label": "Destination FFL",
@@ -143,10 +144,11 @@
    "fieldname": "serial",
    "fieldtype": "Autocomplete",
    "in_list_view": 1,
-   "label": "Serial"
+   "label": "Serial",
+   "search_index": 1
   },
   {
-   "description": "The serial exactly as the bound book records it. Differs from Serial only for a gun with no serial number or one that shares its number with another gun.",
+   "description": "As the bound book records it. Differs from Serial only when the gun has no number or shares one.",
    "fieldname": "ledger_serial",
    "fieldtype": "Data",
    "label": "Ledger Serial",
@@ -160,13 +162,22 @@
    "fieldname": "sales_invoice",
    "fieldtype": "Link",
    "label": "Sales Invoice",
-   "options": "Sales Invoice"
+   "options": "Sales Invoice",
+   "search_index": 1
   },
   {
    "fieldname": "sales_order",
    "fieldtype": "Link",
    "label": "Sales Order",
    "options": "Sales Order"
+  },
+  {
+   "depends_on": "purchase_receipt",
+   "fieldname": "purchase_receipt",
+   "fieldtype": "Link",
+   "label": "Purchase Receipt",
+   "options": "Purchase Receipt",
+   "read_only": 1
   },
   {
    "fieldname": "section_compliance",
@@ -196,7 +207,7 @@
   {
    "default": "0",
    "depends_on": "eval:['Retail Sale'].includes(doc.disposition_type)",
-   "description": "Set when a manager completed the sale because FastBound was unavailable or out of sync; use only when the 4473 was completed in FastBound but did not sync back.",
+   "description": "Use only when the 4473 was completed in FastBound but did not sync back.",
    "fieldname": "manual_override",
    "fieldtype": "Check",
    "label": "Manual Override (4473 bypass)",
@@ -293,7 +304,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-02 12:00:00",
+ "modified": "2026-12-26 20:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Disposition",

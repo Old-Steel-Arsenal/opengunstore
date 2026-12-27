@@ -79,6 +79,29 @@ class ItemPriceSync(FrappeTestCase):
 		self.assertEqual(_item_price("IPS-CURATED").price_list_rate, 999,
 			"a manager-curated price must never be overwritten for non-uniform items")
 
+	def _with_box_price(self, code: str, **fields):
+		"""An Item sold in Nos and by the Box of 50, with a Box price of 45 only."""
+		item = _ensure_item(code, uoms=[{"uom": "Box", "conversion_factor": 50}], **fields)
+		_wipe_prices(code)
+		item.reload()
+		return item, frappe.get_doc({"doctype": "Item Price", "item_code": code, "uom": "Box",
+			"price_list": _default_selling_price_list(), "price_list_rate": 45}).insert(ignore_permissions=True).name
+
+	def test_uniform_item_syncs_the_stock_unit_price_not_the_box_price(self):
+		item, box = self._with_box_price("IPS-UNI-BOX", uniform_sell_price=1, standard_rate=1)
+		for rate in (1.1, 1.2):   # the first save creates the stock unit's price, the second changes it
+			item.standard_rate = rate
+			item.save(ignore_permissions=True)
+			prices = dict(frappe.get_all("Item Price", filters={"item_code": item.name},
+				fields=["uom", "price_list_rate"], as_list=True))
+			self.assertEqual(prices, {"Nos": rate, "Box": 45})
+
+	def test_non_uniform_item_with_only_a_box_price_gets_no_other(self):
+		item, box = self._with_box_price("IPS-BOX")
+		item.standard_rate = 1.1
+		item.save(ignore_permissions=True)
+		self.assertEqual(frappe.get_all("Item Price", filters={"item_code": item.name}, pluck="name"), [box])
+
 	def test_save_is_idempotent_single_record(self):
 		item = _ensure_item("IPS-ONCE", standard_rate=40)
 		item.reload(); item.save(ignore_permissions=True)

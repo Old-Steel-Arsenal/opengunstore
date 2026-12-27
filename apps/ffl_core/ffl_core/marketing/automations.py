@@ -181,7 +181,7 @@ def deliver(key: str, contact, dedupe: str, variables: dict | None = None) -> st
 
 	if cannot_send():
 		return HELD
-	queued = mailer.send(email, key, None, templating.stored(automation.template), values,
+	queued = mailer.send(email, key, templating.stored(automation.template), values,
 		category=automation.category, campaign=dedupe,
 		utm={"utm_source": UTM_SOURCE, "utm_medium": UTM_MEDIUM, "utm_campaign": key})
 	return QUEUED if queued else NOT_QUEUED

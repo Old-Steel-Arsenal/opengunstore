@@ -310,9 +310,10 @@ def match_serial_to_fastbound(serial: str) -> dict:
 def scan_in_stock_fb_diffs() -> dict:
 	"""Kick off a background POS-vs-FastBound diff scan of in-stock firearms.
 
-	Scans every in-stock firearm with a fastbound_item_id. The result
-	(which guns differ) is pushed via realtime (event 'fb_diff_scan_done')
-	+ a Notification Log when the job finishes.
+	Scans every in-stock firearm with a fastbound_item_id. The result (which
+	guns differ, are gone or disposed in FastBound, and how many got an answer)
+	is pushed via realtime (event 'fb_diff_scan_done') + a Notification Log
+	when the job finishes.
 
 	Returns:
 	    {"ok": True, "started": True} — the scan itself is asynchronous.
@@ -325,30 +326,68 @@ def scan_in_stock_fb_diffs() -> dict:
 	return {"ok": True, "started": True}
 
 
+# This many guns in a row without an answer end the scan. Each has used up the
+# client's own retries, so FastBound is down or throttling and the rest would fail too.
+_SCAN_GIVE_UP_AFTER = 5
+
+
 def _run_scan_in_stock_fb_diffs(user: str) -> None:
-	serials = frappe.get_all(
+	"""Compare every in-stock gun linked to FastBound with its item there and tell
+	`user`. `issues` names each gun a person should look at and why; `checked` counts
+	the guns FastBound answered for, so an unfinished scan is never read as a match."""
+	from ffl_core.warehouses import consignment_warehouse_names, is_consigned_out
+
+	guns = frappe.get_all(
 		"Serial No",
 		filters={"status": "Active", "fastbound_item_id": ["is", "set"]},
-		pluck="name",
+		fields=["name", "warehouse", "consigned_out"],
 	)
-	divergent = []
-	for s in serials:
+	at_dealers = consignment_warehouse_names()
+	divergent, issues, errors = [], [], []
+	checked = unanswered = 0
+	for gun in guns:
 		try:
-			res = compute_serial_fb_diff(s)
-		except Exception:
-			frappe.log_error(title=f"FB diff scan failed for {s}", message=frappe.get_traceback())
+			res = compute_serial_fb_diff(gun.name)
+		except Exception as exc:
+			errors.append(f"{gun.name}: {exc}")
+			unanswered += 1
+			if unanswered >= _SCAN_GIVE_UP_AFTER or getattr(exc, "status_code", None) in (401, 403):
+				break
 			continue
-		if res.get("status") == "ok" and not res.get("in_sync"):
-			divergent.append({"serial": s, "fields": [d["field"] for d in res["diffs"]]})
-	frappe.publish_realtime(
-		"fb_diff_scan_done", {"divergent": divergent}, user=user,
-	)
-	if divergent:
+		if res["status"] == "not_configured":
+			errors.append(_("FastBound is switched off or not set up."))
+			break
+		checked += 1
+		unanswered = 0
+		notes = []
+		if res["status"] == "fb_missing":
+			notes.append(_("no longer in FastBound"))
+		elif res["status"] == "fb_disposed":
+			# Disposed there and in stock here is right for a gun out on consignment.
+			if not is_consigned_out(consigned_out=gun.consigned_out, warehouse=gun.warehouse, names=at_dealers):
+				notes.append(_("disposed in FastBound"))
+		elif res["status"] == "ok":
+			if not res["in_sync"]:
+				divergent.append({"serial": gun.name, "fields": [d["field"] for d in res["diffs"]]})
+				notes += divergent[-1]["fields"]
+			if res["serial_diff"]:
+				notes.append(_("serial {0} in FastBound").format(res["serial_diff"]["fb_value"] or "?"))
+		if notes:
+			issues.append({"serial": gun.name, "note": ", ".join(notes)})
+	if errors:
+		frappe.log_error(title="FastBound check: guns without an answer", message="\n".join(errors))
+	frappe.publish_realtime("fb_diff_scan_done", {
+		"divergent": divergent, "issues": issues, "checked": checked, "total": len(guns),
+		"error": errors[-1] if errors else "",
+	}, user=user)
+	if issues or checked < len(guns):
+		unfinished = [] if checked == len(guns) else [
+			_("Checked {0} of {1} guns. Run the scan again for the rest.").format(checked, len(guns)), errors[-1]]
 		frappe.get_doc({
 			"doctype": "Notification Log", "for_user": user, "type": "Alert",
-			"subject": _("FastBound scan: {0} in-stock gun(s) differ").format(len(divergent)),
-			"email_content": "<br>".join(
-				f"{d['serial']}: {', '.join(d['fields'])}" for d in divergent),
+			"subject": _("FastBound scan: {0} to check").format(len(issues)) if issues else unfinished[0],
+			"email_content": "<br>".join(frappe.utils.escape_html(line) for line in
+				[*unfinished, *(f"{i['serial']}: {i['note']}" for i in issues)]),
 		}).insert(ignore_permissions=True)
 
 
@@ -380,8 +419,8 @@ def mark_not_in_bound_book(doctype: str, name: str, reason: str) -> dict:
 		frappe.throw(_("Say why this record is not in the bound book."))
 	doc = frappe.get_doc(doctype, name)
 	if doc.docstatus != 1 or doc.fastbound_id:
-		frappe.throw(_("{0} {1} is not a submitted record missing from the bound book — nothing to mark.")
-			.format(doctype, name))
+		frappe.throw(_("{0} {1} is not a submitted record missing from the bound book, so there is nothing "
+			"to mark.").format(doctype, name))
 	previous = doc.fastbound_sync_error or ""
 	frappe.db.set_value(doctype, name, "fastbound_sync_error", NOT_IN_BOOK_PREFIX + reason,
 		update_modified=False)
@@ -474,39 +513,36 @@ def reconcile_record_to_fastbound(doctype: str, name: str, fastbound_ref: str) -
 			"reconciled to FastBound (got {0}).").format(doctype))
 	doc = frappe.get_doc(doctype, name)
 	if doc.docstatus != 1:
-		frappe.throw(_("{0} {1} is not submitted — only a submitted record can "
-			"be linked to the bound book.").format(doctype, name))
+		frappe.throw(_("{0} {1} is not submitted. Only a submitted record can be linked to the bound book.").format(
+			doctype, name))
 	if doc.fastbound_id:
-		frappe.throw(_("{0} {1} is already linked to FastBound record {2}. "
-			"Re-linking is deliberate surgery — clear the link manually first "
-			"if that record is truly wrong.").format(doctype, name, doc.fastbound_id))
+		frappe.throw(_("{0} {1} is already linked to FastBound record {2}. If that link is wrong, clear it "
+			"first.").format(doctype, name, doc.fastbound_id))
 	_refuse_if_antique(doctype, name, _("link"))
 
 	ref = (fastbound_ref or "").strip()
 	if not ref:
-		frappe.throw(_("A FastBound item GUID or item number is required."))
+		frappe.throw(_("Enter a FastBound item number or item ID."))
 	try:
 		client = FastBoundClient.from_settings()
 	except FastBoundConfigError as exc:
 		frappe.throw(str(exc))
 	item = client.find_item_by_number(ref) if ref.isdigit() else client.get_item(ref)
 	if not item or item.get("deleted"):
-		frappe.throw(_("FastBound has no item for {0!r} — check the item number "
-			"/ GUID in FastBound and try again (item numbers are zero-padded, "
-			"e.g. 01171 not 1171). Nothing was changed.").format(ref))
+		frappe.throw(_("FastBound has no item {0!r}. Check the item number, with its leading zeros (01171, "
+			"not 1171), and try again. Nothing was changed.").format(ref))
 	fb_serial = str(item.get("serial") or "").strip()
 	# The bound book records the ledger serial; doc.serial is the gun's POS key.
 	doc_serial = str(doc.get("ledger_serial") or "").strip() or _serials.ledger_serial(doc.serial)
 	if not fb_serial or not doc_serial:
-		frappe.throw(_("A record and a bound-book item can only be linked "
-			"through a matching, NON-EMPTY serial — blank on {0}. Nothing was "
-			"changed.").format(
+		frappe.throw(_("The serial is blank on {0}, so the record and the bound-book item cannot be "
+			"matched. Nothing was changed.").format(
 			"both sides" if not (fb_serial or doc_serial)
 			else (f"FastBound item #{item.get('itemNumber')}" if not fb_serial
 				else f"{doctype} {name}")))
 	if fb_serial.casefold() != doc_serial.casefold():
-		frappe.throw(_("FastBound item #{0} is serial {1!r} but {2} {3} is serial "
-			"{4!r} — refusing to link records for two different guns.").format(
+		frappe.throw(_("FastBound item #{0} is serial {1!r}, but {2} {3} is serial {4!r}. These are two "
+			"different guns. Nothing was changed.").format(
 			item.get("itemNumber"), fb_serial, doctype, name, doc_serial))
 
 	item_id = item.get("id") or item.get("itemId")
@@ -517,9 +553,8 @@ def reconcile_record_to_fastbound(doctype: str, name: str, fastbound_ref: str) -
 	if doctype == "FFL Disposition":
 		if not (item.get("disposed") or FastBoundClient._item_is_disposed(item)) \
 				or not item.get("dispositionId"):
-			frappe.throw(_("FastBound item #{0} is not disposed — linking this "
-				"disposition to it would assert a transfer the bound book "
-				"denies. Nothing was changed.").format(item.get("itemNumber")))
+			frappe.throw(_("FastBound item #{0} is not disposed, so a disposition cannot be linked to it. "
+				"Nothing was changed.").format(item.get("itemNumber")))
 		fastbound_id = item["dispositionId"]
 		serial_repointed = False
 	else:
@@ -537,9 +572,8 @@ def reconcile_record_to_fastbound(doctype: str, name: str, fastbound_ref: str) -
 		"fastbound_sync_error": "",
 	}, update_modified=False)
 	doc.add_comment("Comment", _(
-		"Reconciled to existing FastBound record {0} (item #{1}, {2}) by {3} — "
-		"linked in place of a re-push, which would have double-booked."
-	).format(fastbound_id, item.get("itemNumber"), item_id, frappe.session.user))
+		"Linked to existing FastBound record {0} (item #{1}, {2}) by {3}. It was not sent again.").format(
+		fastbound_id, item.get("itemNumber"), item_id, frappe.session.user))
 	return {"ok": True, "fastbound_id": fastbound_id, "fb_item_id": item_id,
 		"fb_item_number": item.get("itemNumber"), "serial_repointed": serial_repointed}
 
@@ -552,7 +586,7 @@ def retry_disposition_push(name: str) -> dict:
 	there was no way to re-run one. A push that failed sat in
 	``fastbound_sync_error`` until the next daily ``reconcile_failed_pushes``,
 	which is up to 24 hours with a firearm out of the building and no bound-book
-	entry for it. DISP-2026-02000 spent a day in exactly that state while the
+	entry for it. One spent a day in exactly that state while the
 	obstacle that caused the 400 had already been cleared by hand.
 
 	A thin wrapper on purpose: it re-checks who may press it and what may be
@@ -597,9 +631,8 @@ def retry_disposition_push(name: str) -> dict:
 	# with whatever stale fastbound_sync_error was already on the row, and the
 	# operator would read "FastBound refused it again: ?". Say what is true.
 	if not fastbound_enabled():
-		frappe.throw(_("FastBound is switched off (FastBound Settings → Enable "
-			"FastBound), so nothing can be pushed to the bound book. Nothing "
-			"was sent."))
+		frappe.throw(_("FastBound is switched off (FastBound Settings → Enable FastBound). Nothing was "
+			"sent."))
 
 	name = (name or "").strip()
 	if not name or not frappe.db.exists("FFL Disposition", name):
@@ -609,20 +642,17 @@ def retry_disposition_push(name: str) -> dict:
 		["docstatus", "fastbound_id", "disposition_type", "fastbound_sync_error"], as_dict=True)
 	from ffl_integrations.fastbound.tasks import NOT_IN_BOOK_PREFIX
 	if (row.fastbound_sync_error or "").startswith(NOT_IN_BOOK_PREFIX):
-		frappe.throw(_("{0} is marked as not belonging in the bound book ({1}), so nothing was "
-			"sent. If it does belong there, clear the mark first.").format(
+		frappe.throw(_("{0} is marked as not belonging in the bound book ({1}), so nothing was sent. If it "
+			"belongs there, clear the mark first.").format(
 			name, row.fastbound_sync_error[len(NOT_IN_BOOK_PREFIX):]))
 	if int(row.docstatus or 0) != 1:
-		frappe.throw(_("{0} is not submitted — only a submitted disposition can be "
-			"pushed to the bound book.").format(name))
+		frappe.throw(_("{0} is not submitted, so it cannot be sent to the bound book.").format(name))
 	if (row.fastbound_id or "").strip():
-		frappe.throw(_("{0} is already in the bound book as {1}. Re-pushing would "
-			"double-book it.").format(name, row.fastbound_id))
+		frappe.throw(_("{0} is already in the bound book as {1}. Sending it again would record the gun "
+			"twice.").format(name, row.fastbound_id))
 	if row.disposition_type not in PUSHABLE_DISPOSITION_TYPES:
-		frappe.throw(_("{0} is a {1} disposition, which FastBound's 4473 flow owns "
-			"— it is never pushed from here. Pushing it would record a transfer to "
-			"an individual as a plain bound-book entry.").format(
-			name, row.disposition_type or "?"))
+		frappe.throw(_("{0} is a {1} disposition, which comes from its 4473 in FastBound. It cannot be sent "
+			"from here.").format(name, row.disposition_type or "?"))
 
 	# _retries=0: ONE attempt. The task's default ladder is four attempts with
 	# exponential back-off on top of a 30s-per-request timeout — up to ~80

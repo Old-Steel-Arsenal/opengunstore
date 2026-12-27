@@ -16,4 +16,4 @@ Single FastBound webhook entry point (guest, HMAC-verified).
 
 **Returns:** 200 with a minimal body ({ok, event/handled/error}) on success. A delivery that was already handled is acknowledged the same way, with ``duplicate``, and changes nothing. 401 when the HMAC signature is missing, malformed or fails — and also, word for word, when the integration is switched off on this site (see below) — and for a signed event older than FastBound's last resend. Every other failure path logs + returns 200 to keep FastBound from retrying.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/webhook.py:1178`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/webhook.py:1243`</sub>

@@ -21,7 +21,7 @@ _FIELDS = {
 		{
 			"fieldname": "ffl_cash_counted", "fieldtype": "Check", "label": "Cash Counted", "read_only": 1,
 			"insert_after": "payment_reconciliation",
-			"description": "Ticked when someone counted the drawer; otherwise the Cash row simply repeats the books.",
+			"description": "Ticked when someone counted the drawer. Otherwise the Cash row repeats the books.",
 		},
 		{
 			"fieldname": "ffl_cash_drawer_close", "fieldtype": "Link", "options": "Cash Drawer Close",
@@ -45,8 +45,8 @@ _FIELDS = {
 			"fieldname": "ffl_seller_paid_outside", "fieldtype": "Small Text", "label": "Seller Paid Outside the System",
 			"read_only": 1, "allow_on_submit": 1, "no_copy": 1, "insert_after": "ffl_seller_customer",
 			"depends_on": "eval:doc.ffl_seller_paid_outside",
-			"description": "How the private seller was paid outside the system. No seller payment is recorded for this "
-				"receipt while it is set; who set it and when is in the comments.",
+			"description": "How the private seller was paid outside the system. While it is set, no seller payment "
+				"is recorded for this receipt.",
 		},
 	],
 }

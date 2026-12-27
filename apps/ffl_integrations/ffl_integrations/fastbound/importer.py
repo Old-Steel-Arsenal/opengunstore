@@ -34,6 +34,7 @@ try:
 except ImportError:  # pragma: no cover — ships with ERPNext, guard anyway
 	barcodenumber = None
 
+from ffl_core.api.serial_correction import rename_refusal, repush_web_listing
 from ffl_core.utils import commit as safe_commit
 from ffl_core import serials as _serials
 from ffl_core.firearm import (
@@ -53,6 +54,7 @@ from ffl_integrations.fastbound.client import (
 	FastBoundConfigError,
 	FastBoundError,
 )
+from ffl_integrations.integration_gate import gunbroker_enabled
 
 
 DEFAULT_ITEM_CODE_PREFIX = "UF-FB-"
@@ -460,7 +462,8 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 	  ordinary gun stays named by its serial: renamed to the new serial when that is
 	  free (keeps stock + A&D), else to a tagged key ("<serial> (FB <number>)") when
 	  another gun holds the serial or it is a "no serial" spelling. Never merged into
-	  another gun.
+	  another gun. A gun that is sold, or held on an order, keeps its old serial and is
+	  reported; the next import renames it once it is free.
 	- model / caliber now maps to a DIFFERENT Item (the gun is mis-bucketed) → it is
 	  ONLY reported (regroup_needed) for a human to reassign. The sync NEVER moves a
 	  gun between Items itself — that's the manual reassign's job. Auto-moving would
@@ -497,15 +500,25 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 
 	# Serial correction in FastBound → the ledger serial follows, and the key with it
 	# when it must (rename in place keeps stock + A&D intact).
-	if new_ledger and new_ledger != _serials.ledger_serial(cur_serial):
+	follow = bool(new_ledger) and new_ledger != _serials.ledger_serial(cur_serial)
+	if follow:
 		target = _key_after_serial_edit(cur_serial, new_ledger, fb_item, force_tag=force_tag)
+		refusal = rename_refusal(cur_serial, cur_item) if target != cur_serial else ""
+		if refusal:
+			follow = False
+			if stats is not None:
+				stats.regroup.append({"serial": cur_serial, "from": cur_item, "to": cur_item,
+					"reason": "FastBound now has serial {0}. {1}".format(new_ledger, refusal)})
+	if follow:
 		if target != cur_serial:
 			frappe.rename_doc("Serial No", cur_serial, target, force=True)
+			_serials.repoint_serial_text(cur_serial, target)
 			for acq in frappe.get_all("FFL Acquisition", filters={"serial": cur_serial}, pluck="name"):
 				frappe.db.set_value("FFL Acquisition", acq, "serial", target, update_modified=False)
 			if stats is not None:
 				stats.corrected.append({"serial": target, "change": "renamed",
 					"from": cur_serial, "to": target})
+			_listings_follow_rename(cur_serial, target)
 			cur_serial = target
 		_stamp_ledger(cur_serial, new_ledger)
 		for acq in frappe.get_all("FFL Acquisition", filters={"serial": cur_serial}, pluck="name"):
@@ -524,6 +537,17 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 			"reason": "model/caliber now maps to {0}; reassign if desired".format(new_item)})
 
 	return "updated"
+
+
+def _listings_follow_rename(old: str, new: str) -> None:
+	"""A renamed gun's web page is pushed again under the new serial; its GunBroker
+	listing, whose serial cannot be changed, ends. As in Correct Serial."""
+	from ffl_integrations.gunbroker.doc_events import on_serial_renamed
+
+	if frappe.db.has_column("Serial No", "woo_product_id") and frappe.db.get_value(
+			"Serial No", new, "woo_product_id"):  # the column is ffl_woo_sync's
+		repush_web_listing(new)
+	on_serial_renamed(old, new)
 
 
 def _key_after_serial_edit(cur_key: str, new_ledger: str, fb_item: dict, *, force_tag: bool) -> str:
@@ -552,6 +576,18 @@ def _safe_to_rekey(serial: str, status: str | None = None) -> bool:
 	return not frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": ("<", 2)})
 
 
+def _refuse_while_gunbroker_holds(serial: str, sn: dict) -> None:
+	"""GunBroker files a sale, a bid and an unanswered listing request under the old
+	Item's SKU: once the gun has moved, nothing here could match them to it again."""
+	why = (_("It is sold on GunBroker. Finish or cancel that order first.") if sn.gb_reserved
+		else _("Its GunBroker auction has bids. Wait for the auction to end.") if sn.gb_bid_locked
+		else _("GunBroker may have sold it. Check the listing on GunBroker first.") if sn.gb_sold_unknown
+		else _("GunBroker has not confirmed its new listing yet. Try again in an hour.") if sn.gb_push_pending
+		else "")
+	if why:
+		frappe.throw(_("Serial {0} cannot be reassigned now.").format(serial) + " " + why)
+
+
 @frappe.whitelist()
 def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 	"""Move one in-stock firearm serial from its current Item to `target_item`,
@@ -563,11 +599,13 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 	issue the serial out of the old Item, flip the serial's item_code, then receive
 	it into the target. The A&D record's `item` is re-pointed in place. FastBound is
 	NOT touched — reassign is a POS-internal re-bucketing; the bound book only changes
-	on an explicit serial edit. A per-gun WooCommerce listing, where the gun has one,
-	IS delisted: it belonged to the old Item, and leaving it live sells the same rifle
-	twice. Whitelisted for the Serial No form's "Reassign Item" action, for resolving
-	the sync's `regroup_needed` list, and for the Woo webhook's declared cross-Item
-	pick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
+	on an explicit serial edit. The gun's own WooCommerce and GunBroker listings, where
+	it has them, ARE taken down: they belonged to the old Item, and leaving one live
+	sells the same rifle twice. Refused while GunBroker holds a sale, a bid or an
+	unanswered listing request for the gun. Whitelisted for the Serial No form's
+	"Reassign Item" action, for resolving the sync's `regroup_needed` list, and for the
+	Woo webhook's declared cross-Item pick
+	(`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
 
 	Args:
 	    serial: In-stock firearm Serial No name.
@@ -584,7 +622,8 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 
 	sn = frappe.db.get_value(
 		"Serial No", serial,
-		["item_code", "warehouse", "status", "purchase_rate", "fastbound_item_id"], as_dict=True)
+		["item_code", "warehouse", "status", "purchase_rate", "fastbound_item_id", "gb_item_id",
+			"gb_reserved", "gb_bid_locked", "gb_sold_unknown", "gb_push_pending"], as_dict=True)
 	if not sn:
 		# Confirm existence before has_permission — the permission machinery can
 		# raise DoesNotExistError on a missing name, masking this clean message.
@@ -607,7 +646,10 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 		frappe.throw(_("Cannot reassign {0} to antique Item {1}: the serial is in the bound book. "
 			"Antique items must have no bound-book entries.").format(serial, target_item))
 	if not _safe_to_rekey(serial, status=sn.status):
-		frappe.throw(_("Cannot reassign {0} — it isn't a clean in-stock unit (sold or transferred).").format(serial))
+		frappe.throw(_("Cannot reassign {0}: it is not in stock (sold or transferred).").format(serial))
+	on_gunbroker = gunbroker_enabled()
+	if on_gunbroker:
+		_refuse_while_gunbroker_holds(serial, sn)
 
 	old_item, warehouse = sn.item_code, sn.warehouse
 	# Two-leg stock move, SAME Serial No throughout. The item_code flip is a deliberate
@@ -651,6 +693,13 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 		frappe.log_error(
 			title=f"Reassign could not delist the per-gun listing for {serial}",
 			message=frappe.get_traceback())
+	# Same for its GunBroker listing. No job id: the two stock legs queued
+	# gb_sync_serial_listing_task under "gb-end:<serial>", which leaves a sellable gun listed.
+	if on_gunbroker and sn.gb_item_id:
+		frappe.enqueue(
+			"ffl_integrations.gunbroker.tasks.gb_end_listing_task",
+			queue="short", enqueue_after_commit=True,
+			serial_no=serial, reason=f"moved from Item {old_item} to {target_item}")
 
 	safe_commit()
 	return {"ok": True, "serial": serial, "from": old_item, "to": target_item,
@@ -962,14 +1011,8 @@ def _stamp_serial_attrs(serial: str, fb_item: dict) -> None:
 
 
 def _default_warehouse(company: str) -> str:
-	# Prefer the POS Profile warehouse if one is configured for this company.
-	pos = frappe.db.get_value("POS Profile", {"company": company}, "warehouse")
-	if pos:
-		return pos
-	# Fallback delegates to ffl_core.warehouses — must never hand back a
-	# per-dealer outbound-consignment warehouse.
 	from ffl_core.warehouses import default_stock_warehouse
-	warehouse = default_stock_warehouse(company)
+	warehouse = default_stock_warehouse(company, register_first=True)
 	if warehouse:
 		return warehouse
 	raise FastBoundError(f"No warehouse configured for company '{company}'")

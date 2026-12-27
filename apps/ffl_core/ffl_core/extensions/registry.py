@@ -31,9 +31,6 @@ from ffl_core.extensions.jobs import BUSY_STATES
 
 CORE_APPS = frozenset({"frappe", "erpnext", "ffl_core", "ffl_integrations", "ffl_woo_sync"})
 MANIFEST_HOOK = "gunshop_extension"
-# What sites/extensions.json may tell us about an id; anything
-# else about the extension comes from its own hooks.
-_MANIFEST_FILE_KEYS = ("source", "installed_at", "installed_by")
 
 
 def core_version() -> str:
@@ -305,8 +302,9 @@ def reset_stale_jobs() -> list[str]:
 			message = (f"The store did not restart within 30 minutes, so the upgrade never finished. {migrate_note(record)} "
 				f"{upgrade_ask(record)} {rollback_hint(row.name)}")
 		elif row.job_state == "Staged":
-			message = ("The store did not restart within 30 minutes, so the install never finished. The code is on the server; "
-				f"ask your developer to check the ext-agent timer ({EXTENSIONS_DOC}). Install becomes possible once the store has restarted.")
+			message = ("The store did not restart within 30 minutes, so the install never finished. The code "
+				f"is on the server. Ask your developer to check the ext-agent timer ({EXTENSIONS_DOC}), "
+				"and install it once the store has restarted.")
 		else:
 			message = "The job did not finish within 30 minutes (the background worker may have restarted). Press Refresh and try again."
 		req = pending_request()

@@ -3,9 +3,9 @@
  "autoname": "format:GWO-{YYYY}-{#####}",
  "naming_rule": "Expression",
  "creation": "2026-10-17 18:00:00.000000",
- "modified": "2026-10-30 19:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
- "description": "A customer's gun left for gunsmithing: intake, authorization, deposit, the work, and pick-up.",
+ "description": "A customer's gun left for gunsmithing.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [

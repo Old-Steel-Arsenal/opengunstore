@@ -23,7 +23,12 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_integrations.gunbroker import doc_events, tasks
+from ffl_core.reservations import serial_shelf_state
+from ffl_integrations.gunbroker import doc_events, listings, mapping, tasks
+from ffl_integrations.gunbroker.client import GunBrokerClient
+from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
+from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, FakeGB
 
 SYNC_TASK = "ffl_integrations.gunbroker.tasks.gb_sync_serial_listing_task"
 REPRICE_TASK = "ffl_integrations.gunbroker.tasks.gb_reprice_serial_task"
@@ -181,6 +186,10 @@ class SerialEdits(_EventCase):
 		doc_events.on_serial_update(self._serial(("status",)))
 		self.assertEqual(self._serials_enqueued(), ["SN-LISTED"])
 
+	def test_a_status_change_counts_while_the_listing_attempt_is_unanswered(self):
+		doc_events.on_serial_update(self._serial(("status",), gb_item_id="", gb_push_pending=1))
+		self.assertEqual(self._serials_enqueued(), ["SN-LISTED"])
+
 	def test_a_promotional_price_change_does_nothing(self):
 		"""This phase does not mirror the storefront's sale windows onto
 		GunBroker — a marketplace fee makes a sale price a bad trade."""
@@ -305,3 +314,79 @@ class TheCorrectionCallerGuardsOnTheColumn(FrappeTestCase):
 		self.assertIn('has_column("Serial No", "gb_item_id")', source,
 			"the GunBroker enqueue must be gated on the column existing")
 		self.assertIn("gunbroker.doc_events.on_serial_renamed", source)
+
+
+class AnUnansweredListingAttempt(ModelUnitCase):
+	"""The photos went up, the reply timed out, and ten minutes later the counter sells
+	the gun. GunBroker has it for sale under a number POS does not know."""
+
+	def setUp(self):
+		super().setUp()
+		self.enqueued: list[tuple[str, dict]] = []
+		self._start(patch.object(frappe, "enqueue",
+			side_effect=lambda method, **kw: self.enqueued.append((method, kw))))
+		self._start(patch.object(doc_events, "_skip", return_value=False))
+		self._start(patch.object(listings, "_settings", return_value=fx.settings_stub()))
+		self._start(patch.object(listings, "notify_admins"))
+		self.gun = self.stock("LOST", item=SINGLE, sell_price=1000, gb_push_pending=1,
+			gb_push_attempted_at=frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-10))
+		self.enqueued.clear()
+		self.gb = FakeGB(**{LISTED: {"quantity": 1}})
+		self.selling = [fx.selling_row(int(LISTED), sku=mapping.listing_sku(SINGLE, self.gun))]
+		self.scans = 0
+		self.gb.iter_items_selling = self._scan
+		self._start(patch.object(GunBrokerClient, "from_settings", return_value=self.gb))
+
+	def _scan(self, page_size=300):
+		self.scans += 1
+		return iter(self.selling)
+
+	def synced(self) -> list[str]:
+		return [kw["serial_no"] for method, kw in self.enqueued if method == SYNC_TASK]
+
+	def ticket(self):
+		return frappe._dict(name="SINV-T", is_return=0, is_consolidated=0,
+			items=[frappe._dict(item_code=SINGLE, serial_no=self.gun)])
+
+	def sell(self) -> None:
+		frappe.db.set_value("Serial No", self.gun, "status", "Delivered")
+		self.assertFalse(serial_shelf_state(self.gun)["sellable"])
+
+	def state(self) -> tuple:
+		row = listings.serial_state(self.gun)
+		return row.gb_item_id or "", row.gb_push_pending, row.gb_delisted
+
+	def test_every_way_the_gun_leaves_the_shelf_reaches_the_listing(self):
+		web = frappe._dict(serials=[frappe._dict(item_code=SINGLE, confirmed_serial=self.gun)])
+		for name, event in (
+				("counter sale", lambda: doc_events.on_invoice_change(self.ticket())),
+				("stock movement", lambda: doc_events.on_sle_submit(self.ticket()["items"][0])),
+				("web order", lambda: doc_events.on_woo_order_change(web))):
+			with self.subTest(name):
+				self.enqueued.clear()
+				event()
+				self.assertEqual(self.synced(), [self.gun])
+
+	def test_the_listing_it_created_is_found_and_ended(self):
+		self.sell()
+		tasks.gb_sync_serial_listing_task(self.gun)
+		self.assertEqual(self.gb.deletes, [LISTED])
+		self.assertEqual(self.state(), ("", 0, 1))
+
+	def test_a_list_that_does_not_show_it_yet_settles_nothing(self):
+		"""GunBroker's selling list runs minutes behind. The sweep still needs the flag."""
+		self.sell()
+		self.selling = []
+		tasks.gb_sync_serial_listing_task(self.gun)
+		self.assertEqual(self.gb.deletes, [])
+		self.assertEqual(self.state(), ("", 1, 0))
+
+	def test_a_gun_still_for_sale_costs_no_scan(self):
+		tasks.gb_sync_serial_listing_task(self.gun)
+		self.assertEqual(self.scans, 0)
+		self.assertEqual(self.state(), ("", 1, 0))
+
+	def test_the_counter_is_warned_and_not_stopped(self):
+		with patch("frappe.msgprint") as warned, patch.object(doc_events, "safe_log_error"):
+			doc_events.block_sale_of_sold_gb_listing(self.ticket())
+		self.assertIn(self.gun, warned.call_args.args[0])

@@ -149,8 +149,7 @@ _DETAIL_TEXT = {
 		"RSR needs a dealer-signed affidavit for this item in {place}, "
 		"and will not drop-ship it there.",
 	DETAIL_LICENSE_REQUIRED:
-		"RSR needs a licence on file for this item in {place}, "
-		"and will not drop-ship it there.",
+		"RSR needs a license on file for this item in {place}, and will not drop-ship it there.",
 	DETAIL_HICAP_PERMIT:
 		"Shipping this item to {place} requires a high-capacity permit.",
 	DETAIL_SOTS_LICENSING:
@@ -200,9 +199,7 @@ def _undocumented_text(code: str, place: str) -> str:
 	shown = code.upper() if code else "(blank)"
 	return (f"RSR flags this item in {place} with restriction code "
 		f"\"{shown}\", which RSR does not document.{seen} "
-		"Treated as no-drop-ship until RSR confirms what it means. "
-		"Check the current layout file on Dealer's Toolbox -> Available Downloads; "
-		"the copy on the FTP has been out of date before.")
+		"It is treated as no drop-ship until RSR says what it means.")
 
 
 # ------------------------------------------------------------- normalisation
@@ -318,12 +315,10 @@ def evaluate(rows, *, state, city) -> dict:
 			# Rule 3: never confirmable in v1, never dropped either.
 			county_uncertain = True
 			entry["text"] = (
-				f"RSR restricts this item in {_place(row_state, municipality, level)}"
-				f" (code \"{code or '(blank)'}\""
-				f"{'' if documented else ', which RSR does not document'}). "
-				"This order carries no county, so we cannot tell whether "
-				f"{dest_city.title() or 'the destination'} falls inside it — "
-				"confirm before drop-shipping.")
+				f"RSR restricts this item in {_place(row_state, municipality, level)} (code "
+				f"\"{code or '(blank)'}\"{'' if documented else ', which RSR does not document'}). This "
+				f"order has no county. Check whether {dest_city.title() or 'the destination'} is inside it "
+				"before you drop-ship.")
 			uncertain.append(entry)
 			continue
 
@@ -331,8 +326,7 @@ def evaluate(rows, *, state, city) -> dict:
 			if not dest_city:
 				city_uncertain = True
 				entry["text"] = (
-					f"RSR restricts this item in "
-					f"{_place(row_state, municipality, level)}. This order carries "
+					f"RSR restricts this item in {_place(row_state, municipality, level)}. This order has "
 					"no city, so this could not be checked.")
 				uncertain.append(entry)
 				continue
@@ -346,7 +340,7 @@ def evaluate(rows, *, state, city) -> dict:
 		if not scope_documented:
 			entry["text"] += (
 				f" RSR's scope code for this row (\"{territory or '(blank)'}\") is "
-				"also undocumented; it is applied state-wide to be safe.")
+				"also undocumented, so it is applied to the whole state.")
 		matches.append(entry)
 
 	codes = sorted({m["code"] for m in matches if m["documented"]})
@@ -411,32 +405,28 @@ def _headline(*, checked, blocked, restricted, destination, county_uncertain,
 	"""
 	where = destination or "this destination"
 	if not checked:
-		return (f"RSR ship restrictions could not be checked for {where} — "
-			"the destination is not resolved yet.")
+		return f"RSR ship restrictions could not be checked for {where}: the destination is not known yet."
 	if blocked:
 		text = f"RSR will not drop-ship this item to {where}"
 		if level:
 			text += f" ({level}-level restriction)"
 		text += "."
 		if unknown_codes:
-			text += (" Some of the codes involved are undocumented by RSR and are "
-				"treated as no-drop-ship.")
+			text += " RSR does not document some of these codes, so they are treated as no drop-ship."
 		if county_uncertain:
-			text += (" This state also has county-level restrictions that could not "
-				"be resolved.")
+			text += " This state also has county-level restrictions that could not be checked."
 		return text
 	if restricted:
 		# Confirmed restrictions that do NOT block drop-ship — the permit family
 		# with the switch off. The operator still has to act on them.
-		return (f"RSR records a permit requirement on this item for {where}. It does "
-			"not block drop-ship, but check the paperwork before shipping.")
+		return (f"RSR lists a permit requirement on this item for {where}. It can be drop-shipped, but "
+			"check the paperwork before it ships.")
 	if county_uncertain:
-		return (f"This state has county-level RSR restrictions on this item. The "
-			f"order carries no county, so we cannot tell whether {where} is "
-			"affected — confirm before drop-shipping.")
+		return ("This state has county-level RSR restrictions on this item, and the order has no county. "
+			f"Check whether {where} is affected before you drop-ship.")
 	if city_uncertain:
-		return (f"This state has city-level RSR restrictions on this item and the "
-			f"order carries no city, so {where} could not be checked.")
+		return ("This state has city-level RSR restrictions on this item, and the order has no city, so "
+			f"{where} could not be checked.")
 	return ""
 
 

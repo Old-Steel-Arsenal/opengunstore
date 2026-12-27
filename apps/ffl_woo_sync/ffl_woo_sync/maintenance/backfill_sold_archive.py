@@ -28,7 +28,7 @@ Apply — CONFIRMED PROD WRITE, one explicit list of serials from the report::
 
     bench --site <site> execute \\
         ffl_woo_sync.maintenance.backfill_sold_archive.apply_archive \\
-        --kwargs "{'serials': ['SP000279', ...]}"
+        --kwargs "{'serials': ['<serial>', ...]}"
 
 There is deliberately no "apply everything the query found" entry point: the
 archive bucket is a *recommendation*, and a human has to hand the serials back.
@@ -64,8 +64,8 @@ def classify(row, site: str = "retail") -> str:
 
     Order matters, and mirrors :func:`sync.route_serial_exit`: the sold check
     comes first, so a gun that sold is never mistaken for a plain withdrawal
-    just because someone delisted it on the way out (that is exactly the
-    SP000279 shape — ``Delivered`` AND ``delisted=1``).
+    just because someone delisted it on the way out (such a gun reads
+    ``Delivered`` AND ``delisted=1``).
     """
     f = _fields(site)
     listed = bool(row.get(f["product_id"]))

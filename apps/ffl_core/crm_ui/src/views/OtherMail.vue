@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Badge, Button, Dropdown } from 'frappe-ui'
+import { Button, Dropdown } from 'frappe-ui'
 import { app, attempt, boot, counts, refreshCounts } from '../api.js'
 import { timeLabel } from '../format.js'
 import { usePolling } from '../poll.js'
@@ -47,10 +47,10 @@ const staffOptions = (m) => boot.staff.map((s) => ({ label: s.name, onClick: () 
     <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4">
       <div v-if="problem" role="alert" class="mt-24 text-center text-ink-gray-6">{{ problem }} <Button label="Try again" class="ml-2" @click="load()" /></div>
       <div v-else-if="!rows" class="mt-24 text-center text-ink-gray-5">Loading…</div>
-      <div v-else-if="!rows.length" class="mt-24 text-center text-ink-gray-5">Nothing here</div>
+      <div v-else-if="!rows.length" class="mt-24 text-center text-ink-gray-5">No mail</div>
       <div v-for="m in rows || []" :key="m.name" class="flex cursor-pointer flex-wrap items-start gap-x-3 gap-y-2 border-t border-outline-gray-1 px-3 py-3 hover:bg-surface-gray-1" @click="router.push(to(m))">
         <div class="min-w-0 flex-1 basis-64 text-base">
-          <div class="flex items-center gap-2"><router-link :to="to(m)" class="truncate" @click.stop>{{ m.title }}</router-link><Badge v-if="m.category" :label="m.category" size="sm" /></div>
+          <div class="flex items-baseline gap-2"><router-link :to="to(m)" class="truncate" @click.stop>{{ m.title }}</router-link><span v-if="m.category" class="shrink-0 text-sm text-ink-gray-5">{{ m.category }}</span></div>
           <div class="truncate text-ink-gray-8">{{ m.subject }}</div>
           <div class="truncate text-ink-gray-5">{{ m.text }}</div>
         </div>

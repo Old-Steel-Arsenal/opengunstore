@@ -196,7 +196,7 @@ def restore_deleted_invoice(name: str):
 		frappe.throw(_("{0} was already restored as {1}.").format(locked.deleted_name, locked.new_name),
 			frappe.DocumentAlreadyRestored)
 	if frappe.utils.get_datetime(locked.creation) < _since(RETENTION_DAYS):
-		frappe.throw(_("{0} was deleted more than {1} days ago; ask an administrator to restore it.")
+		frappe.throw(_("{0} was deleted more than {1} days ago. Ask an administrator to restore it.")
 			.format(locked.deleted_name, RETENTION_DAYS))
 	data = _payload(locked)
 	try:
@@ -204,10 +204,10 @@ def restore_deleted_invoice(name: str):
 	except ValueError:
 		merged_into = None
 	if merged_into:
-		frappe.throw(_("{0} was merged into {1}; its lines and payments are there.")
+		frappe.throw(_("{0} was merged into {1}. Its lines and payments are there.")
 			.format(locked.deleted_name, merged_into))
 	if data is None:
-		frappe.throw(_("Only deleted POS Invoice drafts can be restored from the POS; {0} is not one.")
+		frappe.throw(_("Only deleted POS Invoice drafts can be restored here, and {0} is not one.")
 			.format(locked.deleted_name))
 
 	doc = frappe.get_doc(data)

@@ -43,7 +43,15 @@ def ensure_mode_of_payment() -> None:
 			"default": 0,
 		})
 		profile.flags.ignore_permissions = True
-		profile.save()
+		frappe.db.savepoint("card_tender")
+		try:
+			profile.save()
+		except frappe.ValidationError as e:
+			# ERPNext refuses the save, e.g. while "Credit Card" has no account for the company. That is the
+			# store's to set; an upgrade goes on without the tile, and the next one tries again.
+			frappe.db.rollback(save_point="card_tender")
+			frappe.log_error(title=f"POS Profile {pname}: Credit Card was not added", message=str(e))
+			print(f"POS Profile {pname}: Credit Card was not added. {frappe.utils.strip_html(str(e))}")
 
 	# Earlier installs created a separate "Payroc Credit Card" MoP; the
 	# integration now keys off the default "Credit Card" tile instead, so

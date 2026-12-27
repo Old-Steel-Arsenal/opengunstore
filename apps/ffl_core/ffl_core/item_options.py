@@ -567,7 +567,7 @@ def _update_variant(code: str, template: str, raw: dict) -> bool:
 		others = frappe.get_all("Item", filters={"variant_of": template, "disabled": 0, "name": ["!=", code]}, pluck="name")
 		for other, values in _variant_values(others).items():
 			if mine and set(values.items()) == mine:
-				frappe.throw(_("{0} has the same options as {1}; switch that one off first.").format(
+				frappe.throw(_("{0} has the same options as {1}. Switch that one off first.").format(
 					label, escape_html(other)))
 	changed = {k: v for k, v in changes.items() if _differs(doc.get(k), v)}
 	if not changed:

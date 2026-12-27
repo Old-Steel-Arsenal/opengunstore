@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "owner": "Administrator",
@@ -38,7 +38,7 @@
   }
  ],
  "name": "Storage Move",
- "description": "The log of every location change: receive, move, sale, ship, return, count, adjust. Rows are only ever added.",
+ "description": "The log of every location change.",
  "autoname": "format:SMOV-{######}",
  "title_field": "item_code",
  "field_order": [
@@ -108,7 +108,7 @@
    "label": "From",
    "read_only": 1,
    "in_list_view": 1,
-   "description": "Blank = it was in no location (unassigned)."
+   "description": "Blank: it was in no location."
   },
   {
    "fieldname": "to_location",
@@ -117,7 +117,7 @@
    "label": "To",
    "read_only": 1,
    "in_list_view": 1,
-   "description": "Blank = it left the store's locations (sold, shipped, gone)."
+   "description": "Blank: it left the store's locations."
   },
   {
    "fieldname": "column_break_2",

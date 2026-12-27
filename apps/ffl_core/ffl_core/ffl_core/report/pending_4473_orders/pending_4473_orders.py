@@ -1,4 +1,4 @@
-"""Pending 4473 Orders — the parked-firearm-order queue.
+"""Pending 4473 Orders: the parked-firearm-order queue.
 
 Every Draft POS Invoice with a firearm line, with its 4473/NICS state, how
 long it has been parked, and the Brady date (3rd business day after the NICS
@@ -7,10 +7,11 @@ transfer at their discretion). This is the queue the operator works every
 morning: ring Delayed customers whose Brady date arrived, clean up Denied
 orders, chase 4473s nobody finished.
 
-Posting date stands in for the NICS-check date: the 4473 is kicked off from
-the same cart session that creates the draft, so they coincide in practice.
+Parked On is the day the draft was first saved. Brady counts from the first NICS
+answer on file for the order's 4473 (Form 4473 Log); with none on file, from the
+draft's last save (its posting date), never from the day it was opened.
 
-The "FB Pending Disp." column is the other half of DISP-2026-02000: an
+The "Pending in FastBound" column is the other half of it: an
 abandoned 4473 leaves an UNCOMMITTED disposition holding the item inside
 FastBound, invisible from here, and the next real disposition for that gun 400s
 against it. It is behind a filter because filling it costs one FastBound round
@@ -33,6 +34,8 @@ from ffl_core.serials import serials_for_lines
 # one way).
 PENDING_DISPOSITION_PROBE_HOOK = "ffl_pending_disposition_probe"
 
+BRADY_BUSINESS_DAYS = 3
+
 
 def add_business_days(start: date, days: int) -> date:
 	"""`days` business days after `start` (Mon–Fri; a weekend start counts
@@ -48,26 +51,28 @@ def add_business_days(start: date, days: int) -> date:
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return _columns(), _rows(filters)
+	return _columns(filters), _rows(filters)
 
 
-def _columns():
-	return [
+def _columns(filters):
+	columns = [
 		{"label": _("Invoice"), "fieldname": "pos_invoice", "fieldtype": "Link",
-			"options": "POS Invoice", "width": 170},
-		{"label": _("Parked On"), "fieldname": "parked_on", "fieldtype": "Date", "width": 100},
-		{"label": _("Days Pending"), "fieldname": "days_pending", "fieldtype": "Int", "width": 100},
+			"options": "POS Invoice", "width": 200},
+		{"label": _("Parked On"), "fieldname": "parked_on", "fieldtype": "Date", "width": 110},
+		{"label": _("Days Pending"), "fieldname": "days_pending", "fieldtype": "Int", "width": 120},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link",
-			"options": "Customer", "width": 170},
-		{"label": _("Firearms"), "fieldname": "serials", "fieldtype": "Data", "width": 200},
-		{"label": _("4473"), "fieldname": "form_4473_status", "fieldtype": "Data", "width": 90},
-		{"label": _("NICS"), "fieldname": "nics_status", "fieldtype": "Data", "width": 90},
-		{"label": _("Brady Day 3"), "fieldname": "brady_date", "fieldtype": "Date", "width": 100},
+			"options": "Customer", "width": 160},
+		{"label": _("Firearms"), "fieldname": "serials", "fieldtype": "Data", "width": 170, "align": "left"},
+		{"label": _("4473"), "fieldname": "form_4473_status", "fieldtype": "Data", "width": 100},
+		{"label": _("NICS"), "fieldname": "nics_status", "fieldtype": "Data", "width": 95},
+		{"label": _("Brady Day 3"), "fieldname": "brady_date", "fieldtype": "Date", "width": 115},
 		{"label": _("Total"), "fieldname": "grand_total", "fieldtype": "Currency", "width": 110},
-		{"label": _("Transfer?"), "fieldname": "is_ffl_transfer", "fieldtype": "Check", "width": 80},
-		{"label": _("FB Pending Disp."), "fieldname": "fb_pending_disposition",
-			"fieldtype": "Data", "width": 220},
+		{"label": _("Transfer?"), "fieldname": "is_ffl_transfer", "fieldtype": "Check", "width": 95},
 	]
+	if filters.get("check_fastbound"):
+		columns.append({"label": _("Pending in FastBound"), "fieldname": "fb_pending_disposition",
+			"fieldtype": "Data", "width": 260})
+	return columns
 
 
 def fb_pending_dispositions(serials: list[str]) -> dict[str, str]:
@@ -121,9 +126,14 @@ def _rows(filters):
 	# queue then showed a blank Firearms column and the FastBound probe had
 	# nothing to ask about). Same two-column + shared-helper shape as
 	# ffl_core.reservations._draft_pos_serials.
+	started = "pi.ffl_4473_started_at" if frappe.db.has_column("POS Invoice", "ffl_4473_started_at") else "NULL"
 	lines = frappe.db.sql(
 		f"""
-		SELECT pi.name AS pos_invoice, pi.posting_date, pi.customer,
+		SELECT pi.name AS pos_invoice, pi.creation, pi.posting_date, pi.customer,
+		       {started} AS form_4473_started_at,
+		       (SELECT MAX(form.completed_on) FROM `tabForm 4473 Log` form
+		        WHERE form.fastbound_disposition_id = pi.fastbound_disposition_id
+		          AND form.fastbound_disposition_id != '' AND form.nics_status != 'Cancelled') AS nics_answered_on,
 		       COALESCE(pi.form_4473_status, '') AS form_4473_status,
 		       COALESCE(pi.nics_status, '') AS nics_status,
 		       COALESCE(pi.is_ffl_transfer, 0) AS is_ffl_transfer,
@@ -133,7 +143,7 @@ def _rows(filters):
 		INNER JOIN `tabPOS Invoice Item` pii ON pii.parent = pi.name
 		INNER JOIN `tabItem` i ON i.name = pii.item_code AND i.is_firearm = 1 AND COALESCE(i.is_antique, 0) = 0
 		WHERE {" AND ".join(conditions)}
-		ORDER BY pi.posting_date ASC, pi.name, pii.idx
+		ORDER BY pi.creation ASC, pi.name, pii.idx
 		""",
 		params,
 		as_dict=True,
@@ -145,7 +155,7 @@ def _rows(filters):
 		name = line["pos_invoice"]
 		if name not in serials_by_invoice:
 			serials_by_invoice[name] = []
-			parked = getdate(line["posting_date"])
+			parked = getdate(line.creation)
 			rows.append({
 				"pos_invoice": name,
 				"customer": line["customer"],
@@ -155,7 +165,9 @@ def _rows(filters):
 				"grand_total": line["grand_total"],
 				"parked_on": parked,
 				"days_pending": date_diff(today, parked),
-				"brady_date": add_business_days(parked, 3),
+				"brady_date": add_business_days(line.nics_answered_on or line.posting_date, BRADY_BUSINESS_DAYS),
+				# No column: the abandoned-4473 watch counts from it (api/pending_4473.py).
+				"form_4473_started_at": line.form_4473_started_at,
 				"fb_pending_disposition": "",
 			})
 		for serial in line_serials:

@@ -73,9 +73,8 @@ def _issue_antique_units(order) -> list[tuple[str, str]]:
 		issue_antique_serial(
 			serial,
 			remarks=(
-				f"Antique unit sold on web order {order.name} "
-				f"(Woo #{order.woo_order_id}). GCA-exempt: no FFL Disposition exists, "
-				"so stock is issued here instead of by disposition_stock."),
+				f"Antique sold on web order {order.name} (Woo #{order.woo_order_id}). "
+				"It has no disposition, so its stock is issued here."),
 		)
 		sn = frappe.db.get_value("Serial No", serial, ["item_code"], as_dict=True)
 		if not sn:
@@ -120,7 +119,7 @@ def retire_antique_web_order(order) -> dict:
 		# Same refusal shape as create_sales_invoice_for_web_order: this runs off the
 		# auto-clear event, so a non-Transferred order means the caller is confused.
 		frappe.throw(_(
-			"{0} is not Transferred — nothing to retire."
+			"{0} is not Transferred, so there is nothing to retire."
 		).format(order.name))
 
 	issued = _issue_antique_units(order)

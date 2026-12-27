@@ -156,6 +156,9 @@ doctype_js = {
 	"Customer": "public/js/customer_saved_cards.js",
 	# Card refund (payments/si_reversal.py): void / refund a card charge on the invoice.
 	"Sales Invoice": ["public/js/sales_invoice_saved_cards.js", "public/js/sales_invoice_card_reversal.js"],
+	# Reconcile to FastBound (fastbound/reconcile.py): link a refused record to the entry the bound book already has.
+	"FFL Acquisition": "public/js/fastbound_link.js",
+	"FFL Disposition": "public/js/fastbound_link.js",
 }
 
 # Server constants exposed to desk JS (frappe.boot.*) — see boot.py.
@@ -340,7 +343,7 @@ channel_commitments_changed = [
 
 # An abandoned 4473 wizard leaves an UNCOMMITTED disposition holding the item in
 # FastBound: the bound book still reads available, nothing on the POS side
-# objects, and the gun's next real disposition 400s against it (DISP-2026-02000).
+# objects, and the gun's next real disposition 400s against it.
 # ffl_core's Pending 4473 Orders report asks the question; this answers it.
 # READ ONLY, never raises — it decorates a report.
 #
@@ -385,11 +388,14 @@ doc_events = {
 			# and the operator asked for it — sibling of ffl_core's Zelle
 			# Transaction Number gate, and gated at submit for the same reasons.
 			"ffl_integrations.payments.api.require_card_reference_on_manual_tender",
-			# A return of a gateway-charged sale needs the manager's portal-refund
-			# confirmation while its processor is off. The POS client meets this rule in
-			# refund_pos_invoice; a straight desk submit meets it here — submit is
-			# the one door everyone walks through.
-			"ffl_integrations.payments.api.block_unconfirmed_gateway_refund"],
+			# A return of a gateway-charged sale submits only once its card refund was sent,
+			# or a manager confirmed it in the processor's portal. The POS client meets
+			# this rule in refund_pos_invoice; a straight desk submit meets it here —
+			# submit is the one door everyone walks through.
+			"ffl_integrations.payments.api.block_unconfirmed_gateway_refund",
+			# A GunBroker pickup's $0 ticket carries that order's guns and nothing else.
+			"ffl_integrations.gunbroker.pickup.check_ticket"],
+		"onload": "ffl_integrations.payments.api.offer_portal_refund",
 		"before_cancel": ["ffl_integrations.payments.api.restore_charge_rows",
 			"ffl_integrations.payments.api.protect_money_scalars"],
 		"before_update_after_submit": ["ffl_integrations.payments.api.restore_charge_rows",
@@ -410,8 +416,10 @@ doc_events = {
 			"ffl_integrations.payments.api.block_partial_submit",
 			"ffl_integrations.gunbroker.doc_events.block_sale_of_sold_gb_listing",
 		],
-		"on_submit": "ffl_integrations.gunbroker.doc_events.on_invoice_change",
-		"on_cancel": "ffl_integrations.gunbroker.doc_events.on_invoice_change",
+		"on_submit": ["ffl_integrations.gunbroker.doc_events.on_invoice_change",
+			"ffl_integrations.gunbroker.pickup.close_order_on_submit"],
+		"on_cancel": ["ffl_integrations.gunbroker.doc_events.on_invoice_change",
+			"ffl_integrations.gunbroker.pickup.reopen_order_on_cancel"],
 		# A parked (draft) ticket holds its guns from the first save, and a model
 		# listing that goes on offering a held gun is an oversell: the draft's
 		# save and delete re-decide the quantity. Lists, with the card guard
@@ -419,9 +427,13 @@ doc_events = {
 		"on_update": ["ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
 		# A return carrying ANY refund money fact (lock, completed reference,
 		# or booked amount) is the record the refund gates count — deleting
-		# it re-arms a clean full-amount refund.
+		# it re-arms a clean full-amount refund. A draft sale still holding a card
+		# charge is refused there too.
+		# Discard cancels a draft without its ever being submitted: the record is lost the same way.
+		"before_discard": "ffl_integrations.payments.api.block_locked_return_trash",
 		"on_trash": ["ffl_integrations.payments.api.block_locked_return_trash",
 			"ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
+		"after_delete": "ffl_integrations.payments.api.keep_charged_number",
 	},
 	# A uniform-price gun's MODEL listing follows its Item: a price or promotion
 	# edit reprices it, and an Item that stops being a uniform-price gun (or is
@@ -538,7 +550,10 @@ doc_events = {
 			# is booked by whatever raised it.
 			"ffl_integrations.gunbroker.revenue.rebook_on_amended_submit",
 		],
-		"before_cancel": ["ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
+		# First: a card charge still running would be approved on a cancelled invoice. Recording what it finds
+		# commits, so nothing of the cancel may be written yet (the guard withdraws draft distributor orders).
+		"before_cancel": ["ffl_integrations.payments.api.settle_before_cancel",
+			"ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
 			# Its payment links go with it (they would block the cancel as linked documents).
 			"ffl_integrations.payments.pay_link.cancel_with_invoice"],
 		"on_cancel": [

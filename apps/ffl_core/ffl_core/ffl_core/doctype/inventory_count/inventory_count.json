@@ -5,14 +5,14 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 19:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Inventory Count",
  "owner": "Administrator",
  "states": [],
  "autoname": "IC-.YYYY.-.#####",
- "description": "One stocktake: staff scan what is on the shelf and the count is compared with what the system says. Nothing is adjusted until a Stock Manager finalizes it. Counts are started and changed from the Inventory Count page only.",
+ "description": "A count of what is on the shelf. Start and change counts on the Inventory Count page.",
  "istable": 0,
  "sort_field": "creation",
  "sort_order": "DESC",
@@ -65,7 +65,7 @@
    "fieldtype": "Check",
    "default": "1",
    "label": "Include Customer-Custody Warehouses",
-   "description": "Guns held for customers, such as transfers waiting for pickup, are counted too.",
+   "description": "For example, transfers waiting for pickup.",
    "set_only_once": 1
   },
   {
@@ -83,7 +83,7 @@
    "fieldtype": "Table MultiSelect",
    "options": "Inventory Count Warehouse",
    "label": "Warehouses",
-   "description": "Leave empty to count every warehouse that holds the store's own stock.",
+   "description": "Blank counts every warehouse that holds the store's own stock.",
    "set_only_once": 1
   },
   {
@@ -91,7 +91,7 @@
    "fieldtype": "Table MultiSelect",
    "options": "Inventory Count Item Group",
    "label": "Item Groups",
-   "description": "Leave empty to count every item group.",
+   "description": "Blank counts every item group.",
    "set_only_once": 1
   },
   {

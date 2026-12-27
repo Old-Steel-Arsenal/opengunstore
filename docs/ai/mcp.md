@@ -104,7 +104,7 @@ tool does not run. Open it from the **Connector Audit Log** button on MCP Settin
 | **Connector**, **OAuth Client** | Which assistant made it |
 | **Status** | **Started**, then **Success** or **Failed** |
 | **Started At**, **Finished At** | When |
-| **Arguments**, **Error** | What was asked, with secrets masked, and any error |
+| **Arguments**, **Error** | What was asked, with secrets, ID numbers and birth dates masked, and any error |
 
 Only a System Manager can read it. Rows can never be deleted. A call that stopped
 to ask for a confirmation has its own row, marked **Failed**, and the confirmed

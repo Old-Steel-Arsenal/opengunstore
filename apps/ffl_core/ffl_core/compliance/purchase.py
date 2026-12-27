@@ -2,7 +2,8 @@
 
 Server-side guards on top of ERPNext's standard PR machinery:
   - validate: firearm lines require an FFL-verified supplier.
-  - on_submit (Cut 4): create FFL Acquisition records for each firearm Serial No.
+  - on_submit (Cut 4): create FFL Acquisition records for each firearm Serial No;
+    a purchase return books a Return disposition for each instead.
   - on_cancel (Cut 8): cancel the Acquisitions and tell FastBound to delete them,
     and put back the ownership stamps of each gun's stay before.
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, formatdate, getdate, nowdate
 
 from ffl_core.acquisition import TRADE_IN_SOURCE, is_trade_in_source, record_firearm_acquisition
 from ffl_core.compliance.pay_on_sale import booked_since
@@ -24,6 +25,7 @@ from ffl_core.firearm import (
 	is_antique_item,
 	is_consignment_acquisition_type,
 	is_firearm_item,
+	is_regulated_firearm_item,
 	is_transfer_intake,
 	log_zero_cost_confirmation,
 )
@@ -73,8 +75,8 @@ def require_ffl_supplier_for_firearm_lines(doc, method: str | None = None) -> No
 
 	if not supplier.get("is_ffl_dealer"):
 		frappe.throw(_(
-			"Cannot receive firearm from supplier '{0}' — not registered as FFL Dealer. "
-			"Open the Supplier form and use 'Search ATF' to populate FFL information."
+			"Supplier '{0}' is not registered as an FFL dealer. Tick Is FFL Dealer on the supplier and "
+			"save it, then run Search ATF and Verify FFL."
 		).format(supplier_name))
 
 	if not (supplier.get("ffl_number") or "").strip():
@@ -89,9 +91,36 @@ def require_ffl_supplier_for_firearm_lines(doc, method: str | None = None) -> No
 		).format(supplier_name, status))
 
 
+def _received_at(doc):
+	"""When the goods of a receipt dated before today came in; None for one made today (booked as now)."""
+	from erpnext.stock.utils import get_combine_datetime
+
+	if not cint(doc.get("set_posting_time")) or getdate(doc.posting_date) >= getdate(nowdate()):
+		return None
+	return get_combine_datetime(doc.posting_date, doc.posting_time)
+
+
+def refuse_receipt_before_the_gun_left(doc, method: str | None = None) -> None:
+	"""validate: a gun cannot come in on a date before its last disposition. The new stay
+	would read as closed by that disposition (acquisition._existing)."""
+	received = None if cint(doc.get("is_return")) else _received_at(doc)
+	serials = [s for row in doc.items or [] for s in serials_for_line(row)] if received else []
+	left = serials and frappe.get_all("FFL Disposition", fields=["serial", "disposition_date"],
+		filters={"serial": ("in", serials), "docstatus": 1, "disposition_date": (">=", received)},
+		order_by="disposition_date desc", limit=1)
+	if left:
+		frappe.throw(_("{0} left the store on {1}. Enter a later date for this receipt.").format(
+			left[0].serial, formatdate(left[0].disposition_date)))
+
+
 def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> None:
 	"""For each firearm line on the submitted PR, create one FFL Acquisition
-	per physical unit — keyed by the per-line Serial No(s)."""
+	per physical unit — keyed by the per-line Serial No(s), dated when the goods came in.
+	A purchase return is the other side of the book (_book_guns_sent_back)."""
+	if cint(doc.get("is_return")):
+		_book_guns_sent_back(doc)
+		return
+	received = _received_at(doc)
 	# Receipt-level, so it is resolved once rather than per row: a transfer is a
 	# property of the shipment, not of a line.
 	#
@@ -107,16 +136,11 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 		doc.get("is_ffl_transfer"),
 	)
 	is_custody = bool(doc.get("is_ffl_transfer"))
-	# A purchase return sends guns back: a disposition, not an acquisition. It
-	# rewrites nothing about the gun's stay below —
-	# not its owner, and not its cost either (a PS-7 corrected purchase_rate
-	# would otherwise fall back to the receipt's).
-	acquiring = not cint(doc.get("is_return"))
 	# The amendment of a cancelled receipt replaces what its predecessor replaced
 	# — traced then — or, for a receipt cancelled before a cancel put the stamps
 	# back, the predecessor's own stamp: no new trace either way.
 	predecessor = {s.upper() for s in receipt_serials(doc.amended_from)} \
-		if acquiring and doc.get("amended_from") else set()
+		if doc.get("amended_from") else set()
 	# Source kwargs differ by acquisition source: an FFL purchase records the
 	# dealer's FFL; an individual purchase records the seller (Customer) + their
 	# ID + a scan of the ID document. Computed once, applied to every unit.
@@ -165,11 +189,15 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 		if row.get("ffl_zero_cost_confirmed") and row.rate is not None \
 				and float(row.rate) > 0:
 			frappe.throw(_(
-				"Receipt {0} line {1} ({2}) is marked as a confirmed free firearm but "
-				"carries a cost of {3}. A gun is either free or priced, never both — "
-				"clear the free marking or remove the cost before submitting."
+				"Line {1} of receipt {0} ({2}) is marked as a free firearm but has a cost of {3}. Clear "
+				"the free marking or remove the cost."
 			).format(doc.name, row.idx,
 				", ".join(serials_for_line(row)) or row.item_code, flt(row.rate, 2)))
+
+		# The receive API refuses this one too (_resolve_line_cost). A Desk or API receipt meets it here.
+		if is_consignment_acquisition_type(doc.get("ffl_acquisition_type")) and flt(row.rate) > 0:
+			frappe.throw(_("Line {0} ({1}): a gun on consignment costs the store $0. If the store bought it, "
+				"set Acquisition Type to Purchase.").format(row.idx, ", ".join(serials_for_line(row)) or row.item_code))
 
 		# Mirror the receive cost onto Item.dealer_price — this site's Property
 		# Setter relabels dealer_price as "Cost" in the Item form's Pricing
@@ -210,11 +238,10 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 					receive_source=doc.get("ffl_source"),
 					transaction_type=doc.get("ffl_acquisition_type"),
 					transfer_for_customer=doc.get("ffl_transfer_for_customer"),
+					acquisition_date=received,
 					**source_kwargs,
 				)
 
-		if not acquiring:
-			continue
 		# Stamp per-serial bookkeeping ONCE per row (outside the per-serial
 		# acquisition loop above — otherwise this block ran N times per
 		# firearm row, re-writing every Serial No N×N times). Drives the
@@ -302,6 +329,33 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 						_ensure_service_todo(sn)
 					else:
 						_close_service_todos(sn)
+
+
+def _book_guns_sent_back(doc) -> None:
+	"""A submitted purchase return: one Return disposition per regulated gun, to the supplier's
+	license. The return moved the stock itself, and it rewrites nothing about the gun's stay —
+	not its owner, and not its cost (a PS-7 corrected purchase_rate would fall back to the receipt's)."""
+	from ffl_core.compliance.dealer_transfer import _resolve_destination_ffl, book_disposition
+
+	# A rejected gun was never acquired, so it is not on the book to leave it.
+	guns = [(row, serial) for row in doc.items or []
+		if is_regulated_firearm_item(row.item_code) and not cint(row.get("return_qty_from_rejected_warehouse"))
+		for serial in serials_for_line(row)]
+	if not guns:
+		return
+	if (doc.get("ffl_acquisition_source") or "") == "Individual":
+		frappe.throw(_("{0} was received from a private person, so it cannot leave on a purchase return. "
+			"Ring it on the register with its 4473.").format(", ".join(serial for _row, serial in guns)),
+			title=_("Firearm needs a 4473"))
+	# Column-guarded: the app code is live before `bench migrate` adds the link to the receipt.
+	if not frappe.db.has_column("FFL Disposition", "purchase_receipt"):
+		frappe.throw(_("The POS is being updated. Try again in a few minutes."))
+	supplier = frappe.db.get_value("Supplier", doc.supplier, ["ffl_number", "atf_ffl_record"], as_dict=True) or {}
+	destination = supplier.get("atf_ffl_record") or _resolve_destination_ffl(supplier.get("ffl_number"))
+	for row, serial in guns:
+		book_disposition(serial=serial, item=row.item_code, link_field="purchase_receipt", link_name=doc.name,
+			destination=destination, disposition_type="Return", company=doc.company,
+			disposition_date=_received_at(doc), notes=_("Auto-booked from {0} {1}.").format(doc.doctype, doc.name))
 
 
 def _acquired_stamps(doc, row) -> dict:
@@ -435,9 +489,9 @@ def _note_parked_cost_left(serial: str, old, doc) -> None:
 	guns its predecessor took in."""
 	if not cint(old.pay_on_sale) or cint(old.pay_on_sale_settled) or flt(old.srbnb_cost) <= 0:
 		return
-	body = _("{0}: {1} — its pay-on-sale stamp from {2} was replaced by Purchase Receipt {3} while {4} of its "
-		"cost was still parked in Stock Received But Not Billed, unsettled. Nothing was booked: at month-end "
-		"close, check by hand whether {2} is owed it.").format(
+	body = _("{0}: {1}. Its pay-on-sale stamp from {2} was replaced by Purchase Receipt {3} while {4} of its "
+		"cost was still parked in Stock Received But Not Billed, unsettled. Nothing was booked. At "
+		"month-end close, check whether {2} is owed it.").format(
 			PARKED_COST_LEFT, serial, old.pay_on_sale_supplier or _("(no supplier)"), doc.name, flt(old.srbnb_cost, 2))
 	audit_trace("Serial No", serial, PARKED_COST_LEFT, body)
 
@@ -527,15 +581,23 @@ def _note_stamps_put_back(serial: str, doc, source: str | None, stamps: dict) ->
 			flt(stamps["consignment_commission_pct"], 2))
 	else:
 		owner = _("the store, as its own gun")
-	body = _("{0}: {1} — Purchase Receipt {2} was cancelled, so the gun answers again to {3}, from {4}. "
-		"This is a record only; nothing was booked.").format(STAMPS_PUT_BACK, serial, doc.name, owner,
+	body = _("{0}: {1}. Purchase Receipt {2} was cancelled, so the gun belongs again to {3}, from {4}. "
+		"Nothing was booked.").format(STAMPS_PUT_BACK, serial, doc.name, owner,
 			_("Purchase Receipt {0}").format(source) if source else _("no standing receipt"))
 	audit_trace("Serial No", serial, STAMPS_PUT_BACK, body)
 
 
 def cancel_acquisitions_for_firearm_lines(doc, method: str | None = None) -> None:
 	"""Cancel every submitted FFL Acquisition linked to this PR; enqueue a
-	FastBound DELETE for each that had been pushed."""
+	FastBound DELETE for each that had been pushed. A purchase return's own
+	dispositions are cancelled too (FastBound hears of it from their on_cancel)."""
+	# No column until `bench migrate` ends: no return has booked a disposition yet.
+	for name in frappe.get_all("FFL Disposition", filters={"purchase_receipt": doc.name, "docstatus": 1},
+			pluck="name") if cint(doc.get("is_return")) and frappe.db.has_column(
+			"FFL Disposition", "purchase_receipt") else ():
+		disp = frappe.get_doc("FFL Disposition", name)
+		disp.flags.ignore_permissions = True
+		disp.cancel()
 	rows = frappe.get_all(
 		"FFL Acquisition",
 		filters={"purchase_receipt": doc.name, "docstatus": 1},
@@ -579,8 +641,7 @@ def validate_zero_cost_confirmation(doc, method=None):
 		reason = (row.get("ffl_zero_cost_reason") or "").strip()
 		if not reason:
 			frappe.throw(_(
-				"{0} is marked as costing $0 but carries no reason \u2014 a later "
-				"stock-cost audit would have nothing to read."
+				"{0} is marked as costing $0 but has no reason. Choose one."
 			).format(label))
 		if reason not in ZERO_COST_REASONS:
 			frappe.throw(_("{0}: '{1}' is not a valid zero-cost reason.").format(label, reason))

@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-02 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "owner": "Administrator",
@@ -38,7 +38,7 @@
   }
  ],
  "name": "Storage Location",
- "description": "One position in a Storage Zone: A1, Display Case 3, Rack 2. Its name is its barcode. Managed from the Storage Locations page.",
+ "description": "One position, such as A1 or Rack 2. Its name is its barcode. Change it on the Storage Locations page.",
  "title_field": "label",
  "naming_rule": "By script",
  "allow_rename": 0,

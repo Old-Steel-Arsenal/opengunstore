@@ -1,7 +1,7 @@
-// Memberships — one page for the store's memberships (Gun Shop sidebar → Customers).
+// Memberships: one page for the store's memberships (Gun Shop sidebar → Customers).
 //
 // Totals, the Needs attention list (managers), the plans and the member list. Selling, taking
-// payment, retrying a card, cancelling and dropping go through window.ffl.memberships — the same
+// payment, retrying a card, cancelling and dropping go through window.ffl.memberships, the same
 // code as the Customer form's Memberships panel (public/js/customer_memberships.js). A new plan is
 // three fields; saving it makes the plan's billed item (Membership Plan validate).
 // Rules: ffl_core/membership.py. The `mshp` prefix keeps clear of the other desk pages' globals.
@@ -20,12 +20,9 @@ if (typeof frappe !== 'undefined') {
 }
 
 const mshpEsc = (s) => frappe.utils.escape_html(s == null ? '' : String(s));
-const mshpFee = (f, plan) => window.ffl.memberships.feeText(f, plan);
 const mshpDate = (d) => (d ? frappe.datetime.str_to_user(d) : '');
-const mshpPill = (status) => {
-	const colors = (window.ffl && window.ffl.memberships && window.ffl.memberships.STATUS_COLOR) || {};
-	return `<span class="indicator-pill ${colors[status] || 'gray'}">${mshpEsc(__(status))}</span>`;
-};
+const mshpLink = (id, name) => `<a href="/app/customer/${encodeURIComponent(id)}">${mshpEsc(name || id)}</a>`;
+const mshpTable = (labels, body) => `<table><thead><tr>${labels.map((l) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
 
 class MembershipsPage {
 	constructor(page) {
@@ -35,25 +32,29 @@ class MembershipsPage {
 		this.start = 0;
 		page.set_primary_action(__('Sell membership'), () => this.sell());
 		page.add_button(__('Renewal settings'), () => frappe.set_route('Form', 'Membership Settings'));
-		this.$body = $(`<div class="mshp" style="padding:4px 16px 24px">
+		this.$body = $(`<div class="mshp">
 			<style>
-				.mshp .mshp-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }
-				.mshp .mshp-tile { border:1px solid var(--border-color); border-radius:var(--border-radius-md); padding:10px 14px; background:var(--card-bg); }
-				.mshp .mshp-tile .v { font-size:22px; font-weight:600; }
-				.mshp .mshp-tile.alert-on { border-color:var(--red-500, #e24c4c); }
-				.mshp .mshp-tile.alert-on .v, .mshp .mshp-tile.alert-on .text-muted { color:var(--red-600, #c53030) !important; }
-				.mshp h5 { margin:20px 0 8px; font-weight:600; }
-				.mshp .mshp-plans { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
-				.mshp .mshp-plan { border:1px solid var(--border-color); border-radius:var(--border-radius-md); padding:10px 14px; background:var(--card-bg); }
-				.mshp .mshp-plan.editable { cursor:pointer; }
-				.mshp .mshp-plan.editable:hover { border-color:var(--gray-500); }
-				.mshp .mshp-plan.off { opacity:.6; }
-				.mshp .mshp-plan.new { border-style:dashed; display:flex; align-items:center; justify-content:center; color:var(--text-muted); }
-				.mshp .mshp-members tbody tr { cursor:pointer; }
-				.mshp .mshp-controls { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
-				.mshp .mshp-controls > * { flex:1 1 100px; max-width:220px; min-width:0; }
-				@media (max-width:480px) { .mshp .mshp-controls > input { flex-basis:100%; max-width:none; } }
-				.mshp .mshp-scroll { overflow-x:auto; }
+				.mshp { padding: 4px 16px 64px; }
+				.mshp .mshp-tiles, .mshp .mshp-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md); margin-bottom: 16px; }
+				.mshp .mshp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; padding: 12px 16px; }
+				.mshp .mshp-tiles b { display: block; font-size: 22px; line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--heading-color); }
+				.mshp .mshp-title { font-weight: 600; padding: 12px 16px 4px; }
+				.mshp .mshp-note { padding: 12px 16px; color: var(--text-muted); }
+				.mshp table { width: 100%; }
+				.mshp th, .mshp td { padding: 8px 16px; text-align: left; vertical-align: top; }
+				.mshp th { font-weight: 400; color: var(--text-muted); }
+				.mshp tbody tr { border-top: 1px solid var(--border-color); }
+				.mshp .mshp-do { text-align: right; white-space: nowrap; }
+				.mshp .mshp-do .btn { margin: -3px 0; }
+				.mshp .mshp-controls { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 16px 8px; }
+				.mshp .mshp-controls > * { flex: 1 1 130px; max-width: 220px; }
+				.mshp .mshp-controls select { appearance: auto; }
+				@media (max-width: 767px) {
+					.mshp thead { display: none; }
+					.mshp tr { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 8px 16px; }
+					.mshp td { padding: 0; } .mshp td:empty { display: none; }
+					.mshp td:first-child { flex: 1 0 100%; }
+				}
 			</style>
 			<div class="mshp-tiles"></div>
 			<div class="mshp-attention"></div>
@@ -85,13 +86,9 @@ class MembershipsPage {
 
 	renderTiles() {
 		const t = this.data.totals;
-		const tile = (label, value, alert) => `<div class="mshp-tile ${alert ? 'alert-on' : ''}">
-			<div class="text-muted small">${mshpEsc(label)}</div><div class="v">${value}</div></div>`;
-		this.$body.find('.mshp-tiles').html(
-			tile(__('Active members'), t.active)
-			+ tile(__('Monthly billing'), format_currency(t.monthly))
-			+ tile(__('Renewing in 7 days'), t.renewing_soon)
-			+ (t.attention == null ? '' : tile(__('Needs attention'), t.attention, t.attention > 0)));
+		const tile = (label, value) => `<div><span class="text-muted">${label}</span><b>${value}</b></div>`;
+		this.$body.find('.mshp-tiles').html(tile(__('Active members'), t.active)
+			+ tile(__('Monthly billing'), format_currency(t.monthly)) + tile(__('Renewing in 7 days'), t.renewing_soon));
 	}
 
 	renderAttention() {
@@ -100,15 +97,11 @@ class MembershipsPage {
 		if (!att) return;
 		const rows = att.rows || [];
 		if (!att.renewals_on && this.data.plans.length) {
-			$w.append(`<div class="alert alert-warning" style="margin-bottom:8px">${mshpEsc(__('Renewals are not charged automatically. Turn on Charge renewals automatically in Renewal settings.'))}</div>`);
+			$w.append(`<div class="mshp-card mshp-note" style="color:var(--orange-600)">${__('Renewals are not charged automatically. Turn that on in Renewal settings.')}</div>`);
 		}
 		if (!rows.length) return;
-		$w.append(`<h5>${mshpEsc(__('Needs attention'))}</h5>`);
-		const btn = (act, i, label) => `<button class="btn btn-xs btn-default" style="margin-left:4px" data-act="${act}" data-row="${i}">${mshpEsc(label)}</button>`;
-		const $t = $(`<table class="table table-sm"><thead><tr>
-			<th>${mshpEsc(__('Customer'))}</th><th>${mshpEsc(__('Plan'))}</th><th>${mshpEsc(__('Why'))}</th><th>${mshpEsc(__('Invoice'))}</th><th></th>
-			</tr></thead><tbody></tbody></table>`);
-		rows.forEach((row, i) => {
+		const btn = (act, i, label) => ` <button class="btn btn-xs btn-default" data-act="${act}" data-row="${i}">${mshpEsc(label)}</button>`;
+		const body = rows.map((row, i) => {
 			const pending = row.status === 'Pending';
 			// can_cancel is false on a live membership only while its card charge waits for the gateway.
 			const waiting = !pending && !row.can_cancel;
@@ -116,14 +109,15 @@ class MembershipsPage {
 				+ (!pending && row.can_cancel ? btn('pay', i, __('Take payment')) : '')
 				+ (pending && row.can_drop ? btn('collect', i, __('Take payment')) + btn('drop', i, __('Drop')) : '')
 				+ (row.can_cancel ? btn('cancel', i, __('Cancel')) : '');
-			$t.find('tbody').append(`<tr>
-				<td><a href="/app/customer/${encodeURIComponent(row.customer)}">${mshpEsc(row.customer_name || row.customer)}</a></td>
-				<td>${mshpEsc(row.plan)} ${mshpPill(row.status)}</td>
-				<td>${mshpEsc(row.reason)}${row.detail ? `<div class="text-muted small">${mshpEsc(row.detail)}</div>` : ''}</td>
+			return `<tr>
+				<td>${mshpLink(row.customer, row.customer_name)}</td>
+				<td>${mshpEsc(row.plan)} ${window.ffl.memberships.badge(row.status)}</td>
+				<td>${row.reason === __(row.status) ? '' : `<div>${mshpEsc(row.reason)}</div>`}${mshpEsc(row.detail)}</td>
 				<td>${row.sales_invoice ? `<a href="/app/sales-invoice/${encodeURIComponent(row.sales_invoice)}">${mshpEsc(row.sales_invoice)}</a> ${format_currency(row.outstanding)}` : ''}</td>
-				<td class="text-right" style="white-space:nowrap">${buttons}</td></tr>`);
-		});
-		$w.append($('<div class="mshp-scroll"></div>').append($t));
+				<td class="mshp-do">${buttons}</td></tr>`;
+		}).join('');
+		$w.append(`<div class="mshp-card"><div class="mshp-title">${__('Needs attention')}</div>${
+			mshpTable([__('Customer'), __('Plan'), __('Why'), __('Invoice'), ''], body)}</div>`);
 	}
 
 	renderPlans() {
@@ -131,50 +125,35 @@ class MembershipsPage {
 		const plans = this.data.plans || [];
 		const canEdit = this.data.can_edit_plans;
 		if (!plans.length) {
-			$w.append(`<div class="text-center" style="padding:40px 0">
-				<h4>${mshpEsc(__('Start your first membership plan'))}</h4>
-				${canEdit ? `<button class="btn btn-primary btn-sm" data-act="new-plan">${mshpEsc(__('New plan'))}</button>`
-					: `<p class="text-muted">${mshpEsc(__('Ask a manager to create one.'))}</p>`}
-			</div>`);
+			$w.append(`<div class="mshp-card mshp-note">${canEdit ? __('No plans yet.') : __('No plans yet. Ask a manager to create one.')}</div>`);
 			return;
 		}
-		const period = (p) => (p.billing_period === 'Whole term' ? __('{0} months', [p.term_months])
-			: p.billing_period === 'Yearly' ? __('year') : __('month'));
-		const term = (p) => (p.term_months && p.billing_period !== 'Whole term' && !(p.billing_period === 'Yearly' && p.term_months === 12)
-			? ` · ${__('{0}-month term', [p.term_months])}` : '');
-		const grace = (p) => (p.grace_enabled ? __('grace {0} days', [p.grace_days]) : __('no grace'));
-		$w.append(`<h5>${mshpEsc(__('Plans'))}</h5>`);
-		const $g = $('<div class="mshp-plans"></div>').appendTo($w);
-		plans.forEach((p, i) => {
-			$g.append(`<div class="mshp-plan ${canEdit ? 'editable' : ''} ${p.active ? '' : 'off'}" ${canEdit ? `data-act="edit-plan" data-plan="${i}"` : ''}>
-				<div style="font-weight:600">${mshpEsc(p.name)}${p.active ? '' : ` <span class="indicator-pill gray">${mshpEsc(__('Off'))}</span>`}</div>
-				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))}${mshpEsc(term(p))} · ${mshpEsc(grace(p))}${p.max_members > 1 ? ` · ${mshpEsc(__('up to {0} people', [p.max_members]))}` : ''}</div>
-				${(p.fees || []).map((f) => `<div class="text-muted small">${mshpEsc(mshpFee(f, p))}</div>`).join('')}
-				${(p.eligibility || []).length ? `<div class="small">${mshpEsc(p.eligibility.join(' / '))}</div>` : ''}
-				${(p.benefits || []).map((b) => `<div class="small mshp-benefit">${mshpEsc(b)}</div>`).join('')}
-				<div style="margin-top:4px">${mshpEsc(p.members === 1 ? __('1 member') : __('{0} members', [p.members]))}</div></div>`);
-		});
-		if (canEdit) $g.append(`<div class="mshp-plan new editable" data-act="new-plan">+ ${mshpEsc(__('New plan'))}</div>`);
+		const { feeText, perPeriod, termNote, badge } = window.ffl.memberships;
+		const lines = (list) => list.filter(Boolean).map((t) => `<div>${mshpEsc(t)}</div>`).join('');
+		$w.append(`<div class="mshp-card"><div class="mshp-title">${__('Plans')}</div>${mshpTable(
+			[__('Plan'), __('Price'), __('Includes'), '', ''], plans.map((p, i) => `<tr>
+				<td>${mshpEsc(p.name)}${p.active ? '' : ` ${badge('Off')}`}</td>
+				<td>${lines([`${format_currency(p.price)} ${perPeriod(p)}`, termNote(p), ...(p.fees || []).map((f) => feeText(f, p)),
+					p.grace_enabled ? ffl.count(p.grace_days, 'day of grace', 'days of grace') : ''])}</td>
+				<td>${lines([p.max_members > 1 ? __('Up to {0} people', [p.max_members]) : '', (p.eligibility || []).join(' / '), ...(p.benefits || [])])}</td>
+				<td class="mshp-do">${ffl.count(p.members, 'member', 'members')}</td>
+				<td class="mshp-do">${canEdit ? `<button class="btn btn-xs btn-default" data-act="edit-plan" data-plan="${i}">${__('Edit')}</button>` : ''}</td>
+			</tr>`).join(''))}</div>`);
 	}
 
 	renderMemberControls() {
-		const $w = this.$body.find('.mshp-members-wrap');
-		$w.append(`<h5>${mshpEsc(__('Members'))}</h5>`);
+		const $w = $(`<div class="mshp-card"><div class="mshp-title">${__('Members')}</div></div>`).appendTo(this.$body.find('.mshp-members-wrap'));
 		const $c = $('<div class="mshp-controls"></div>').appendTo($w);
-		const $search = $(`<input type="search" class="form-control input-sm" placeholder="${mshpEsc(__('Name or phone'))}">`).appendTo($c);
-		this.$planFilter = $('<select class="form-control input-sm"></select>').appendTo($c);
-		const $status = $(`<select class="form-control input-sm"><option value="">${mshpEsc(__('Every status'))}</option>
+		const $search = $(`<input type="search" class="form-control input-sm" placeholder="${__('Name or phone')}" aria-label="${__('Name or phone')}">`).appendTo($c);
+		this.$planFilter = $(`<select class="form-control input-sm" aria-label="${__('Plan')}"></select>`).appendTo($c);
+		const $status = $(`<select class="form-control input-sm" aria-label="${__('Status')}"><option value="">${__('Every status')}</option>
 			${MSHP_STATUSES.map((s) => `<option value="${mshpEsc(s)}" ${s === this.filters.status ? 'selected' : ''}>${mshpEsc(__(s))}</option>`).join('')}</select>`).appendTo($c);
-		this.$members = $(`<table class="table table-sm mshp-members"><thead><tr>
-			<th>${mshpEsc(__('Member'))}</th><th>${mshpEsc(__('Plan'))}</th><th>${mshpEsc(__('Status'))}</th>
-			<th>${mshpEsc(__('Next charge'))}</th><th>${mshpEsc(__('Card'))}</th></tr></thead><tbody></tbody></table>`)
-			.appendTo($('<div class="mshp-scroll"></div>').appendTo($w));
-		this.$more = $(`<button class="btn btn-xs btn-default" style="display:none">${mshpEsc(__('Show more'))}</button>`).appendTo($w);
+		this.$members = $(mshpTable([__('Member'), __('Plan'), __('Status'), __('Next charge'), __('Card')], '')).appendTo($w);
+		this.$more = $(`<button class="btn btn-sm btn-default" style="display:none;margin:4px 16px 12px">${__('Show more')}</button>`).appendTo($w);
 		$search.on('input', frappe.utils.debounce(() => { this.filters.search = $search.val(); this.loadMembers(true); }, 300));
 		this.$planFilter.on('change', () => { this.filters.plan = this.$planFilter.val(); this.loadMembers(true); });
 		$status.on('change', () => { this.filters.status = $status.val(); this.loadMembers(true); });
 		this.$more.on('click', () => this.loadMembers(false));
-		this.$members.on('click', 'tbody tr[data-customer]', (e) => frappe.set_route('Form', 'Customer', $(e.currentTarget).attr('data-customer')));
 	}
 
 	async loadMembers(reset) {
@@ -198,12 +177,11 @@ class MembershipsPage {
 			const next = m.ends_on ? __('Ends {0}', [mshpDate(m.ends_on)])
 				: m.next_charge_date ? mshpDate(m.next_charge_date)
 					: m.auto_renew ? '' : __('Auto-renew off');
-			$tb.append(`<tr data-customer="${mshpEsc(m.customer)}">
-				<td>${mshpEsc(m.customer_name || m.customer)}${m.members ? ` <span class="text-muted">+${mshpEsc(m.members)}</span>` : ''}</td><td>${mshpEsc(m.plan)}</td><td>${mshpPill(m.status)}</td>
-				<td>${mshpEsc(next)}</td><td class="text-muted">${mshpEsc(m.card_summary)}</td></tr>`);
+			$tb.append(`<tr><td>${mshpLink(m.customer, m.customer_name)}${m.members ? ` <span class="text-muted">+${mshpEsc(m.members)}</span>` : ''}</td>
+				<td>${mshpEsc(m.plan)}</td><td>${window.ffl.memberships.badge(m.status)}</td><td>${mshpEsc(next)}</td><td>${mshpEsc(m.card_summary)}</td></tr>`);
 		});
 		if (reset && !(out.rows || []).length) {
-			$tb.append(`<tr><td colspan="5" class="text-muted">${mshpEsc(__('No members match.'))}</td></tr>`);
+			$tb.append(`<tr><td colspan="5" class="text-muted">${__('No members match.')}</td></tr>`);
 		}
 		this.start += (out.rows || []).length;
 		this.$more.toggle(!!out.more);
@@ -212,7 +190,7 @@ class MembershipsPage {
 	sell() {
 		const plans = this.activePlans();
 		if (!plans.length) {
-			frappe.msgprint(this.data && this.data.can_edit_plans ? __('Create a plan first: New plan.') : __('No membership plan is on sale yet.'));
+			frappe.msgprint(this.data && this.data.can_edit_plans ? __('Create a plan first, with New plan.') : __('No membership plan is on sale yet.'));
 			return;
 		}
 		window.ffl.memberships.act('sell', { refresh: () => this.load() }, null, { plans });
@@ -220,13 +198,12 @@ class MembershipsPage {
 
 	onAct($b) {
 		const what = $b.attr('data-act');
-		if (what === 'new-plan') return this.planDialog();
 		if (what === 'edit-plan') return this.planDialog(this.data.plans[Number($b.attr('data-plan'))]);
 		const row = ((this.data.attention && this.data.attention.rows) || [])[Number($b.attr('data-row'))];
 		if (!row) return;
 		const ctx = { customer: row.customer, customer_name: row.customer_name, refresh: () => this.load() };
-		window.ffl.memberships.act(what, ctx, { name: row.membership, status: row.status, current_period_end: row.current_period_end,
-			term_end: row.term_end, committed: row.committed });
+		window.ffl.memberships.act(what, ctx, { name: row.membership, plan: row.plan, status: row.status, current_period_end: row.current_period_end,
+			term_end: row.term_end, committed: row.committed, can_refund: row.can_refund });
 	}
 
 	// New plan: name, period and price; the rest folded under More options. Saving makes the
@@ -245,19 +222,17 @@ class MembershipsPage {
 				{ fieldtype: 'Currency', fieldname: 'price', label: __('Price per period'), reqd: 1, default: editing ? plan.price : null },
 				{ fieldtype: 'Int', fieldname: 'max_members', label: __('People per membership'), default: editing ? (plan.max_members || 1) : 1 },
 				...(editing ? [{ fieldtype: 'Check', fieldname: 'active', label: __('On sale'), default: plan.active,
-					description: __('Off: no new sign-ups. Current members stay as they are.') }] : []),
+					description: __('Unticked: no new sign-ups. Current members keep it.') }] : []),
 				{ fieldtype: 'Section Break', label: __('More options'), collapsible: 1 },
-				...(editing ? [] : [{ fieldtype: 'Currency', fieldname: 'signup_fee', label: __('Sign-up fee'), default: 0,
-					description: __('Charged once, on the first invoice.') }]),
+				...(editing ? [] : [{ fieldtype: 'Currency', fieldname: 'signup_fee', label: __('Sign-up fee'), default: 0 }]),
 				{ fieldtype: 'Check', fieldname: 'auto_renew_default', label: __('Auto-renew by default'), default: editing ? plan.auto_renew_default : 1 },
 				{ fieldtype: 'Check', fieldname: 'grace_enabled', label: __('Grace period when a renewal is declined'), default: editing ? plan.grace_enabled : 0 },
 				{ fieldtype: 'Int', fieldname: 'grace_days', label: __('Grace days'), depends_on: 'grace_enabled', default: editing ? plan.grace_days : 7 },
 				{ fieldtype: 'Link', fieldname: 'terms_template', label: __('Membership terms'), options: 'Agreement Template',
-					default: editing ? plan.terms_template : '', get_query: () => ({ filters: { scope: 'Per document', active: 1 } }),
-					description: __('Signed on the tablet for each new membership.') },
+					default: editing ? plan.terms_template : '', get_query: () => ({ filters: { scope: 'Per document', active: 1 } }) },
 				{ fieldtype: 'Small Text', fieldname: 'description', label: __('Description'), default: editing ? plan.description : '' },
-				{ fieldtype: 'HTML', fieldname: 'tax_note', options: `<p class="text-muted small">${mshpEsc(__('Tax-exempt plan? Set an exempt tax template on the plan\'s item after saving.'))}</p>` },
-				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `${(plan.fees || []).map((f) => `<div class="small">${mshpEsc(mshpFee(f, plan))}</div>`).join('')}<p><a class="btn btn-xs btn-default" href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Edit fees and member prices'))}</a></p>` }] : []),
+				{ fieldtype: 'HTML', fieldname: 'tax_note', options: `<p class="text-muted">${__('For a tax-exempt plan, set an exempt tax template on its item after saving.')}</p>` },
+				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `${(plan.fees || []).map((f) => `<div>${mshpEsc(window.ffl.memberships.feeText(f, plan))}</div>`).join('')}<p><a class="btn btn-xs btn-default" href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Edit fees and member prices'))}</a></p>` }] : []),
 			],
 			primary_action_label: editing ? __('Save') : __('Create plan'),
 			primary_action: async (v) => {

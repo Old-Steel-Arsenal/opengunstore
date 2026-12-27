@@ -47,6 +47,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
 
 from ffl_core.api.manual_order import _ensure_ship_address
+from ffl_core.api.return_in_transit import books_closed
 # The shipping hook's resolution, so the freight row and GunBroker's own charge
 # rows on one invoice cannot disagree. Module-level name kept: tests patch it.
 from ffl_core.compliance.shipping_charge import company_cost_center as _cost_center
@@ -55,6 +56,8 @@ from ffl_core.customer_profile import (
 	find_customer_by_gb_id,
 	new_retail_customer,
 )
+from ffl_core.lost_transaction import fail_if_lost
+from ffl_core.utils import acting_as
 from ffl_core.utils import default_company as _default_company
 from ffl_integrations.gunbroker import setup as gb_setup
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -82,14 +85,15 @@ UNHANDLED_AMOUNT_FIELDS = (
 # Entry points
 # ---------------------------------------------------------------------------
 
+@fail_if_lost()
 def create_sales_invoice_for_gb_order(order) -> dict:
 	"""Idempotent and resumable: submitted invoice → top up the receipt if it is
 	missing; a stranded draft → re-check and submit; nothing yet → build it."""
 	if isinstance(order, str):
 		order = frappe.get_doc(ORDER_DOCTYPE, order)
 	if (order.order_status or "") != "Transferred":
-		frappe.throw(_("{0} has not been disposed yet — book the bound-book exit "
-			"before the revenue.").format(order.name))
+		frappe.throw(_("{0} has not been disposed yet. Dispose it before you create the invoice.").format(
+			order.name))
 
 	company = _default_company()
 	existing = frappe.db.get_value(
@@ -100,6 +104,7 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	if existing and existing.docstatus == 1:
 		si = frappe.get_doc("Sales Invoice", existing.name)
 		_link_invoice(order, si)
+		_send_to_the_dealer(order, si)
 		_accrue_fees(order, si)
 		_ensure_paid(si, order)
 		return {"sales_invoice": si.name, "status": "exists"}
@@ -127,22 +132,39 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	drift = abs(flt(si.grand_total) - flt(order.order_total))
 	if drift > TOTAL_TOLERANCE:
 		return _leave_in_draft(order, si, _(
-			"This invoice totals {0} and GunBroker charged the buyer {1} — off by "
-			"{2}. A posted invoice that does not agree with what the buyer was "
-			"charged is worse than one nobody has posted yet. Fix the lines or "
-			"the tax rows, submit, then run Create Invoice for the receipt."
-		).format(si.grand_total, order.order_total, f"{drift:.2f}"),
+			"This invoice totals {0}, but GunBroker charged the buyer {1} ({2} apart). Fix the lines or the "
+			"tax rows, submit it, then click Create Invoice on the order for the receipt.").format(
+			si.grand_total, order.order_total, f"{drift:.2f}"),
 			status="draft_total_mismatch")
 
 	# The last door, run explicitly before submit: the same check the hooked
 	# validate applies (si.gunbroker_order is always set on this path).
 	refuse_a_negative_liability_on_validate(si)
 	si.flags.ignore_permissions = True
-	si.submit()
+	frappe.db.savepoint("invoice_submit")
+	try:
+		si.submit()
+	except Exception:
+		# The caller may carry on (raise_invoice): leave a Draft, never an invoice half on the ledger.
+		frappe.db.rollback(save_point="invoice_submit")
+		raise
 	_link_invoice(order, si)
 	_accrue_fees(order, si)
 	_ensure_paid(si, order)
 	return {"sales_invoice": si.name, "status": "created"}
+
+
+def _send_to_the_dealer(order, si) -> None:
+	"""The invoice of a pickup that was undone and shipped instead names no dealer: give it the order's,
+	and the shipment made before Dispose, where the label and the tracking write-back read them."""
+	dealer = (order.atf_ffl_record or "").strip()
+	if order.get("picked_up_at") or not dealer or (si.ffl_destination_ffl or "").strip():
+		return
+	values = {"ffl_destination_ffl": dealer, "remarks": _remarks(order)}
+	if (order.get("shipstation_order_id") or "").strip():
+		values.update(shipstation_order_id=order.shipstation_order_id,
+			shipstation_status=order.shipstation_status or "Pending")
+	si.db_set(values)
 
 
 def _refuse_to_rewrite_an_amendment(order, existing) -> None:
@@ -165,12 +187,8 @@ def _refuse_to_rewrite_an_amendment(order, existing) -> None:
 	if not (existing.get("amended_from") or "").strip():
 		return
 	frappe.throw(_(
-		"{0} is an amendment of a cancelled invoice, not a draft this can "
-		"finish. Re-deriving it from GunBroker would undo whatever was changed "
-		"on it — a part refund, a line removed — and post the original "
-		"amount.\n\nSubmit it in the form, then run this again to re-accrue "
-		"the fee and re-apply the receipt."
-	).format(existing.name), title=_("Amendment In Progress"))
+		"{0} is an amendment of a cancelled invoice. Submit it in the form first, then run this again to "
+		"book the fee and the receipt.").format(existing.name), title=_("Amendment in progress"))
 
 
 def _refuse_to_duplicate_an_unlinked_amendment(order, existing) -> None:
@@ -206,11 +224,9 @@ def _refuse_to_duplicate_an_unlinked_amendment(order, existing) -> None:
 	if not amendment:
 		return
 	frappe.throw(_(
-		"{0} was cancelled and amended as {1}, but {1} does not carry the "
-		"GunBroker order — so this cannot see it, and would raise a SECOND "
-		"invoice for the same sale.\n\nSet GunBroker Order (and the two fee "
-		"fields) on {1}, then run this again."
-	).format(cancelled, amendment), title=_("Amendment Not Linked"))
+		"{0} was cancelled and amended as {1}, but {1} has no GunBroker order on it, so this would create a "
+		"second invoice. Set GunBroker Order and the two fee fields on {1}, then run this again.").format(
+		cancelled, amendment), title=_("Amendment not linked"))
 
 
 @frappe.whitelist()
@@ -257,12 +273,9 @@ def unhandled_amounts(order) -> str:
 	# state is salesTaxTotal == complianceFee, not both zero.
 	if not flt(order.compliance_fee):
 		return _(
-			"GunBroker sent no complianceFee (salesTaxTotal {0}), so the figure "
-			"cannot be split between the marketplace sales tax and the buyer's "
-			"service fee. Those are owed to two different parties, and the split "
-			"is not something to estimate — inferring the documented 1% would "
-			"misfile real money the first time GunBroker changed the rate."
-		).format(flt(order.sales_tax_total))
+			"GunBroker sent no service fee for this order (sales tax total {0}), so the tax and the fee "
+			"cannot be told apart, and they are owed to two different parties. Get both amounts from "
+			"GunBroker, then enter the two rows by hand.").format(flt(order.sales_tax_total))
 	# The subtraction below must not go negative. If GunBroker's
 	# salesTaxTotal turns out NOT to include the service fee
 	# (never verified against a real order), a no-tax buyer produces
@@ -271,14 +284,9 @@ def unhandled_amounts(order) -> str:
 	# with no tax against it and reconciles to nothing.
 	if flt(order.sales_tax_total) < flt(order.compliance_fee):
 		return _(
-			"salesTaxTotal {0} is below complianceFee {1}: the marketplace tax "
-			"cannot be negative. Verify what GunBroker means by salesTaxTotal on "
-			"this order before booking it — if the fee is not inside that figure, "
-			"the split in this module is wrong for every order.\n\nDo NOT submit "
-			"the Draft as it stands. The row it is missing is the marketplace "
-			"sales tax itself, so submitting it books the buyer's service fee "
-			"with no tax behind it and reconciles to nothing."
-		).format(flt(order.sales_tax_total), flt(order.compliance_fee))
+			"The sales tax total {0} is less than the service fee {1}, so the tax would be negative. Do not "
+			"submit the draft: its marketplace sales tax row is missing. Ask GunBroker what the two amounts "
+			"are, then enter the rows by hand.").format(flt(order.sales_tax_total), flt(order.compliance_fee))
 	# the free self-check on the same question, from the other direction.
 	# Per-line salesTax sums to the tax GunBroker charged on the goods; freight
 	# tax only makes the order-level figure bigger, so the line sum can never
@@ -288,11 +296,8 @@ def unhandled_amounts(order) -> str:
 	marketplace_tax = flt(flt(order.sales_tax_total) - flt(order.compliance_fee), 2)
 	if line_tax and line_tax > marketplace_tax + 0.01:
 		return _(
-			"The per-line sales tax adds up to {0}, more than the {1} left after "
-			"taking the buyer's service fee out of salesTaxTotal. Freight tax can "
-			"only make the order figure larger, never smaller, so salesTaxTotal "
-			"does not contain the service fee on this order."
-		).format(line_tax, marketplace_tax)
+			"The per-line sales tax adds up to {0}, more than the {1} left after the service fee. Check "
+			"both amounts on GunBroker, then enter the two rows by hand.").format(line_tax, marketplace_tax)
 	found = [
 		f"{api_name}={flt(order.get(field)):.2f}"
 		for field, api_name in UNHANDLED_AMOUNT_FIELDS
@@ -300,9 +305,7 @@ def unhandled_amounts(order) -> str:
 	]
 	if found:
 		return _(
-			"This order carries amounts this phase has no treatment for: {0}. "
-			"Book it by hand rather than posting a total that ignores them."
-		).format(", ".join(found))
+			"This order has amounts the POS cannot book: {0}. Book it by hand.").format(", ".join(found))
 	return ""
 
 
@@ -338,12 +341,9 @@ def _unexpected_tax_rows(si, company: str) -> str:
 	if not found:
 		return ""
 	return _(
-		"This invoice carries tax rows nothing in this integration put there: "
-		"{0}. ERPNext fills an empty taxes table from the items' own tax "
-		"templates, and a marketplace sale must not carry the store's sales tax "
-		"— GunBroker already filed it. Remove the rows and submit, or take the "
-		"Item Tax Template off the item."
-	).format(", ".join(found))
+		"This invoice has tax rows that do not belong on a GunBroker sale: {0}. GunBroker already collected "
+		"the sales tax. Remove the rows and submit, or take the Item Tax Template off the item.").format(
+		", ".join(found))
 
 
 def _leave_in_draft(order, si, reason: str,
@@ -369,9 +369,9 @@ def _leave_in_draft(order, si, reason: str,
 	_link_invoice(order, si)
 	_note_on_the_invoice(si, reason)
 	notify_admins(
-		_("GunBroker order {0} needs a human to book it").format(order.gb_order_id),
-		_("{0} ({1}) could not be posted automatically: {2}\n\nDraft invoice: {3}"
-		).format(order.name, order.gb_order_id, reason, si.name),
+		_("GunBroker order {0} needs a person to book it").format(order.gb_order_id),
+		_("{0} ({1}) could not be posted: {2}\n\nDraft invoice: {3}").format(
+			order.name, order.gb_order_id, reason, si.name),
 		dedup_key=f"gb_invoice_draft_{order.gb_order_id}", window_minutes=1440)
 	return {"sales_invoice": si.name, "status": status}
 
@@ -379,8 +379,7 @@ def _leave_in_draft(order, si, reason: str,
 def _note_on_the_invoice(si, reason: str) -> None:
 	"""Why this Draft stopped, on its own timeline. Never raises."""
 	try:
-		si.add_comment("Comment", _("Held in Draft by the GunBroker booking: {0}"
-			).format(reason))
+		si.add_comment("Comment", _("Left in draft by the GunBroker booking: {0}").format(reason))
 	except Exception:  # noqa: BLE001 — a note must not cost us the Draft
 		safe_log_error(f"GunBroker Draft note failed for {si.name}",
 			frappe.get_traceback())
@@ -398,13 +397,35 @@ def _build_invoice(order, company: str):
 	# would book a second exit for the same firearm.
 	si.update_stock = 0
 	si.gunbroker_order = order.name
-	si.posting_date = nowdate()
+	# The month of the cost, however late this runs; today once that month is closed.
+	left_on = _goods_left_on(order)
+	closed = books_closed(company, left_on)
+	si.posting_date = nowdate() if closed else str(left_on)
 	si.set_posting_time = 1
 	si.ignore_pricing_rule = 1
 	_apply_derived(si, order, company)
 	si.flags.ignore_permissions = True
 	si.insert()
+	if closed:
+		notify_admins(
+			_("GunBroker order {0} is invoiced in a later month").format(order.gb_order_id),
+			_("{0} left the store on {1}, but the books are closed for that day, so invoice {2} "
+				"is dated today. Give your accountant this order: its sale belongs to {1}."
+			).format(order.name, left_on, si.name),
+			dedup_key=f"invoiced_late_{order.name}", window_minutes=1440)
 	return si
+
+
+def _goods_left_on(order):
+	"""The day the order left the shelf: its disposition, or the stock issue of an
+	antique or a stock-only order. Both carry the order's cost. A gun picked up here left when
+	its ticket was submitted, which can be days after its 4473."""
+	left_on = order.get("picked_up_at") or frappe.db.get_value("FFL Disposition",
+		{"gunbroker_order": order.name, "docstatus": 1}, "disposition_date",
+		order_by="disposition_date asc") or frappe.db.get_value("Stock Entry",
+		{"docstatus": 1, "remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")},
+		"posting_date", order_by="posting_date asc")
+	return getdate(left_on or nowdate())
 
 
 def _refresh_draft(order, existing, company: str):
@@ -443,8 +464,10 @@ def _apply_derived(si, order, company: str) -> None:
 	wrong.
 	"""
 	# The 4473 gate reads this to decide the transfer happens at the receiving
-	# dealer. Without it the invoice cannot be submitted at all.
-	si.ffl_destination_ffl = (order.atf_ffl_record or "").strip() or None
+	# dealer. Without it the invoice cannot be submitted at all — except for a gun picked up
+	# here, whose own 4473 the gate finds by the order.
+	picked_up = bool(order.get("picked_up_at"))
+	si.ffl_destination_ffl = None if picked_up else (order.atf_ffl_record or "").strip() or None
 	si.po_no = order.gb_order_id
 	si.gb_ship_to_state = order.ship_to_state or ""
 	if cint(order.ships_direct) and not (si.shipping_address_name or "").strip():
@@ -454,21 +477,7 @@ def _apply_derived(si, order, company: str) -> None:
 		# so the Draft recovery gets it too — the helper is best-effort, and
 		# one failure at build time must not leave an invoice nothing can ship.
 		si.shipping_address_name = _buyer_ship_address(si.customer, order)
-	# The item numbers are the reconciliation key, not decoration: the freight
-	# income row's description is a fixed constant ffl_core's hook owns, so the
-	# GunBroker order and item are matched from here, from po_no and from the
-	# disposition notes. GL Entry takes its remarks from this field, so this is
-	# what a month-end reconciliation actually reads.
-	items = ", ".join(f"Item #{line.gb_item_id}" for line in (order.lines or [])
-		if (line.gb_item_id or "").strip())
-	if cint(order.ships_direct):
-		ships_to = _("Ships direct to the buyer (antique, no FFL).")
-	else:
-		ships_to = _("Ships to FFL: {0} {1}.").format(
-			order.ffl_number or "?", _licensee_name(order) or "")
-	si.remarks = _("GunBroker Order #{0}{1}. Buyer: {2}. {3}").format(
-		order.gb_order_id, f" ({items})" if items else "",
-		order.customer_name or order.buyer_username or "?", ships_to)
+	si.remarks = _remarks(order)
 
 	si.set("items", [])
 	for row in _invoice_items(order):
@@ -507,6 +516,26 @@ def _apply_derived(si, order, company: str) -> None:
 		si.shipstation_status = order.shipstation_status or "Pending"
 
 
+def _remarks(order) -> str:
+	"""The item numbers are the reconciliation key, not decoration: the freight
+	income row's description is a fixed constant ffl_core's hook owns, so the
+	GunBroker order and item are matched from here, from po_no and from the
+	disposition notes. GL Entry takes its remarks from this field, so this is
+	what a month-end reconciliation actually reads."""
+	items = ", ".join(f"Item #{line.gb_item_id}" for line in (order.lines or [])
+		if (line.gb_item_id or "").strip())
+	if order.get("picked_up_at"):
+		ships_to = _("Picked up at the store.")
+	elif cint(order.ships_direct):
+		ships_to = _("Ships direct to the buyer (antique, no FFL).")
+	else:
+		ships_to = _("Ships to FFL: {0} {1}.").format(
+			order.ffl_number or "?", _licensee_name(order) or "")
+	return _("GunBroker Order #{0}{1}. Buyer: {2}. {3}").format(
+		order.gb_order_id, f" ({items})" if items else "",
+		order.customer_name or order.buyer_username or "?", ships_to)
+
+
 def _buyer_ship_address(customer: str, order) -> str | None:
 	"""A Shipping Address for the buyer, off the order's own ship-to block."""
 	return _ensure_ship_address(customer, order.ship_to_name or order.customer_name, {
@@ -528,6 +557,8 @@ def _invoice_items(order) -> list[dict]:
 	the line — so an invoice without it reports inflated profit and silently
 	fails to pay a supplier.
 	"""
+	from ffl_integrations.gunbroker.fulfillment import _unit_item_code
+
 	serial_by_item = {}
 	refunded_by_item: dict[str, int] = {}
 	for row in (order.serials or []):
@@ -545,7 +576,7 @@ def _invoice_items(order) -> list[dict]:
 		if qty <= 0:
 			continue
 		row = {
-			"item_code": line.item_code,
+			"item_code": _unit_item_code(line, order),
 			"qty": qty,
 			"rate": flt(line.unit_price),
 		}
@@ -761,7 +792,9 @@ def _accrue_fees(order, si) -> None:
 	# sale's month shows the fee twice, this month shows it once negative, and
 	# neither agrees with GunBroker's statement. Desk copies posting_date on an
 	# amend, so this is not a rare shape.
-	posting_date = nowdate() if (si.amended_from or "") \
+	# So is an invoice rebuilt after its first one was cancelled, for the same reason.
+	posting_date = nowdate() if (si.amended_from or "") or frappe.db.exists(
+			"Sales Invoice", {"gunbroker_order": order.name, "docstatus": 2}) \
 		else _receipt_posting_date(si)
 	try:
 		je = frappe.get_doc({
@@ -817,14 +850,10 @@ def refuse_a_negative_liability_on_validate(doc, method=None) -> None:
 	for row in (doc.get("taxes") or []):
 		if flt(row.get("tax_amount")) < 0:
 			frappe.throw(_(
-				"This GunBroker invoice carries a negative tax row ({0} {1}). A "
-				"marketplace liability is money held for somebody else and "
-				"cannot be negative — GunBroker reported a service fee larger "
-				"than the tax figure it is supposed to sit inside, and what "
-				"that figure really means has to be established before any of "
-				"it is posted."
-			).format(row.get("account_head"), flt(row.get("tax_amount"))),
-				title=_("Negative Marketplace Liability"))
+				"This GunBroker invoice has a negative tax row ({0} {1}). Check the sales tax and the "
+				"service fee on GunBroker, then correct the row before you submit.").format(
+				row.get("account_head"), flt(row.get("tax_amount"))),
+				title=_("Negative tax row"))
 
 
 def keep_gunbroker_remarks(doc, method=None) -> None:
@@ -880,10 +909,8 @@ def keep_gunbroker_remarks(doc, method=None) -> None:
 		return
 	doc.custom_remarks = 1
 	frappe.msgprint(
-		_("Custom Remarks has been ticked so the GunBroker order number in "
-			"Remarks survives saving. Without it ERPNext rewrites that field "
-			"from the amount and party, and the cash-basis schedule can no "
-			"longer match this refund to its order."),
+		_("Custom Remarks is now ticked, so the GunBroker order number stays in Remarks. The cash-basis "
+			"report needs it to match this refund to its order."),
 		indicator="blue", alert=True)
 
 
@@ -921,17 +948,10 @@ def reverse_fee_accrual_on_cancel(doc, method=None) -> None:
 			f"GunBroker fee accrual not reversed for {order_name}",
 			frappe.get_traceback())
 		notify_admins(
-			_("GunBroker fee accrual left standing on a cancelled invoice"),
-			_("Sales Invoice {0} was cancelled and its seller-fee accrual {1} "
-				"could not be reversed automatically. Until somebody reverses it "
-				"by hand, channel profit reads low and the GunBroker monthly "
-				"statement will not reconcile.\n\nAfter reversing it, ask a "
-				"System Manager to clear Fee Accrual Journal Entry on {2}. The "
-				"field is what stops a second accrual being raised, so while it "
-				"still points at the reversed journal an amendment of this "
-				"invoice will not re-accrue the fee at all — and nothing "
-				"reports that."
-			).format(doc.name, je, order_name),
+			_("GunBroker seller fee still booked on a cancelled invoice"),
+			_("Sales Invoice {0} was cancelled, but its seller fee entry {1} could not be reversed, so "
+				"profit reads too low. Reverse it by hand, then ask a System Manager to clear Fee Accrual "
+				"Journal Entry on {2}.").format(doc.name, je, order_name),
 			dedup_key=f"gb_accrual_unreversed_{order_name}", window_minutes=1440)
 		return
 	frappe.db.set_value(ORDER_DOCTYPE, order_name, "fee_accrual_je", None,
@@ -982,16 +1002,9 @@ def rebook_on_amended_submit(doc, method=None) -> None:
 			f"GunBroker amendment {doc.name} was not re-booked",
 			frappe.get_traceback())
 		notify_admins(
-			_("GunBroker order {0}: the amendment was not re-booked").format(
-				order_name),
-			_("Sales Invoice {0} was submitted as an amendment and its seller-fee "
-				"accrual and receipt could not be laid back down. The invoice "
-				"itself is posted and correct; what is missing is the accrual "
-				"behind it, the receipt against it, or both — the person who "
-				"pressed Submit saw nothing, because failing here would have "
-				"failed the submit.\n\nRun Create Invoice on {1} to try again. "
-				"Tomorrow's audit reports it either way."
-			).format(doc.name, order_name),
+			_("GunBroker order {0}: the amendment was not booked again").format(order_name),
+			_("Sales Invoice {0} was submitted as an amendment, but its seller fee or its receipt could not "
+				"be booked. Click Create Invoice on {1} to try again.").format(doc.name, order_name),
 			dedup_key=f"gb_rebook_failed_{order_name}", window_minutes=1440)
 
 
@@ -1022,6 +1035,13 @@ def _reverse_journal(je: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _ensure_paid(si, order) -> None:
+	"""The receipt and any overpayment. ERPNext asks for the right to make a Payment Entry, which a counter
+	clerk completing a pickup does not have; the money was recorded behind Record Payment's own check."""
+	with acting_as("Administrator"):
+		_book_receipts(si, order)
+
+
+def _book_receipts(si, order) -> None:
 	"""Replay what was banked onto a Payment Entry against this invoice.
 
 	Never invents one. An order with no recorded payment gets no entry at all —
@@ -1037,6 +1057,7 @@ def _ensure_paid(si, order) -> None:
 		# best-effort and logs rather than raises, and once payment_entry was
 		# set nothing came back for it, so the bank reconciliation stayed out by
 		# the difference for ever.
+		_put_receipts_back(si, order)
 		_top_up_overpayment(si, order)
 		return
 	si.reload()
@@ -1059,8 +1080,8 @@ def _ensure_paid(si, order) -> None:
 	posting_date = _receipt_posting_date(si)
 	allocated = min(banked, outstanding)
 	remarks = _(
-		"GunBroker Order #{0} — received on {1} via {2} ref {3}"
-	).format(order.gb_order_id, order.payment_received_on or "?", mode,
+		"GunBroker Order #{0}, received on {1} via {2} ref {3}").format(
+		order.gb_order_id, order.payment_received_on or "?", mode,
 		order.payment_reference_no or "—")
 	name = _book_payment_entry(si, mode, allocated,
 		transaction_number=order.payment_reference_no or None,
@@ -1068,16 +1089,51 @@ def _ensure_paid(si, order) -> None:
 	frappe.db.set_value(ORDER_DOCTYPE, order.name, "payment_entry", name,
 		update_modified=False)
 	order.payment_entry = name
-	# A card the store charged for this order before it had an invoice: tie the charge
-	# to the invoice and its receipt, so void / refund / reconcile find it.
-	from ffl_integrations.payments.api import link_gb_card_charges
-	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
-	if mode == MODE_OF_PAYMENT_NAME:
-		link_gb_card_charges(order.name, si.name, name)
+	_link_card_charges(si, order)
 
 	overpaid = flt(banked - allocated, 2)
 	if overpaid >= 0.01:
 		_book_overpayment(si, order, overpaid, posting_date)
+
+
+def _link_card_charges(si, order) -> None:
+	"""A card the store charged for this order before it had this invoice: tie the charge
+	to the invoice and its receipt, so void / refund / reconcile find it."""
+	from ffl_integrations.payments.api import link_gb_card_charges
+	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
+
+	if (order.payment_mode_used or "").strip() == MODE_OF_PAYMENT_NAME:
+		link_gb_card_charges(order.name, si.name, order.payment_entry)
+
+
+def _put_receipts_back(si, order) -> None:
+	"""Pay a replacement invoice from the receipts its cancelled original let go of.
+
+	Allocates what is still unallocated on them, up to what the invoice is owed, and
+	posts nothing new: the rest stays the customer's credit until it is refunded."""
+	from ffl_core.api.manual_order import _allocate_advances
+
+	si.reload()
+	owed = flt(si.outstanding_amount)
+	names = [n for n in (order.payment_entry, order.gb_overpayment_pe) if n]
+	if owed <= 0.01 or not names:
+		return
+	linked = frappe.get_all("Payment Entry Reference",
+		filters={"parent": ("in", names), "reference_name": si.name}, pluck="parent")
+	rows = frappe.get_all("Payment Entry",
+		filters={"name": ("in", names), "docstatus": 1, "party": si.customer,
+			"unallocated_amount": (">", 0.01)},
+		fields=["name", "unallocated_amount"])
+	sources = []
+	for row in sorted(rows, key=lambda row: names.index(row.name)):
+		take = min(flt(row.unallocated_amount), owed)
+		if row.name in linked or take <= 0.01:
+			continue
+		sources.append(frappe._dict(name=row.name, allocated=take))
+		owed = flt(owed - take, 2)
+	if sources:
+		_allocate_advances(si, sources)
+		_link_card_charges(si, order)
 
 
 def _live_entry(name: str | None) -> bool:
@@ -1142,13 +1198,10 @@ def _receipt_posting_date(si) -> str:
 	has since been frozen. Refusing to post at all would leave the cash off the
 	ledger entirely, so it lands today instead and says so.
 	"""
-	frozen = frappe.db.get_value("Company", si.company, "accounts_frozen_till_date")
-	if frozen and getdate(si.posting_date) <= getdate(frozen):
+	if books_closed(si.company, si.posting_date):
 		frappe.msgprint(_(
-			"{0} is dated {1}, which is inside the frozen period (closed through "
-			"{2}), so its receipt is posted today instead. The deposit date is on "
-			"the entry's remarks either way."
-		).format(si.name, si.posting_date, frozen), indicator="orange")
+			"{0} is dated {1}, but the books are closed for that day, so its receipt is posted today. The "
+			"deposit date is in the entry's remarks.").format(si.name, si.posting_date), indicator="orange")
 		return nowdate()
 	return str(si.posting_date)
 
@@ -1206,9 +1259,8 @@ def _book_overpayment(si, order, amount: float, posting_date: str) -> None:
 			"reference_date": posting_date,
 			"custom_remarks": 1,
 			"remarks": _(
-				"Overpayment on GunBroker Order #{0} — {1} banked above the "
-				"invoice total, held as customer credit. Cheque {2}."
-			).format(order.gb_order_id, amount, order.payment_reference_no or "—"),
+				"Overpayment on GunBroker Order #{0}. {1} banked above the invoice total, held as customer "
+				"credit. Check {2}.").format(order.gb_order_id, amount, order.payment_reference_no or "—"),
 		})
 		pe.flags.ignore_permissions = True
 		pe.insert()
@@ -1232,8 +1284,7 @@ def _book_overpayment(si, order, amount: float, posting_date: str) -> None:
 	# notify_admins cannot fail the transaction.
 	notify_admins(
 		_("GunBroker order {0} was overpaid").format(order.gb_order_id),
-		_("{0} banked {1} more than the invoice total. It is held as customer "
-			"credit on Payment Entry {2}; refund it with a Pay entry against the "
-			"same customer when the buyer asks."
-		).format(order.name, amount, pe.name),
+		_("{0} banked {1} more than the invoice total. It is held as customer credit on Payment Entry {2}. "
+			"If the buyer asks for it back, refund it with a Pay entry for the same customer.").format(
+			order.name, amount, pe.name),
 		dedup_key=f"gb_overpaid_{order.gb_order_id}", window_minutes=1440)

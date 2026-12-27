@@ -33,16 +33,16 @@ def _columns(tagged: bool = False):
 		*([{"label": _("Bound Book Serial"), "fieldname": "ledger_serial", "fieldtype": "Data", "width": 130}]
 			if tagged else []),
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 200},
-		{"label": _("Manufacturer"), "fieldname": "manufacturer", "fieldtype": "Data", "width": 130},
-		{"label": _("Model"), "fieldname": "model_name", "fieldtype": "Data", "width": 130},
-		{"label": _("Caliber"), "fieldname": "caliber", "fieldtype": "Data", "width": 110},
-		{"label": _("Firearm Type"), "fieldname": "firearm_type", "fieldtype": "Data", "width": 110},
-		{"label": _("Importer"), "fieldname": "importer", "fieldtype": "Data", "width": 120},
-		{"label": _("Condition"), "fieldname": "condition_grade", "fieldtype": "Data", "width": 100},
-		{"label": _("Warehouse"), "fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse", "width": 160},
-		{"label": _("Location"), "fieldname": "location", "fieldtype": "Data", "width": 110},
-		{"label": _("Acquired"), "fieldname": "acquired", "fieldtype": "Date", "width": 100},
-		{"label": _("Source"), "fieldname": "source", "fieldtype": "Data", "width": 150},
+		{"label": _("Manufacturer"), "fieldname": "manufacturer", "fieldtype": "Data", "width": 150},
+		{"label": _("Model"), "fieldname": "model_name", "fieldtype": "Data", "align": "left", "width": 150},
+		{"label": _("Caliber"), "fieldname": "caliber", "fieldtype": "Data", "align": "left", "width": 140},
+		{"label": _("Firearm Type"), "fieldname": "firearm_type", "fieldtype": "Data", "align": "left", "width": 125},
+		{"label": _("Importer"), "fieldname": "importer", "fieldtype": "Data", "align": "left", "width": 120},
+		{"label": _("Condition"), "fieldname": "condition_grade", "fieldtype": "Data", "align": "left", "width": 100},
+		{"label": _("Warehouse"), "fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse", "width": 260},
+		{"label": _("Location"), "fieldname": "location", "fieldtype": "Data", "align": "left", "width": 110},
+		{"label": _("Acquired"), "fieldname": "acquired", "fieldtype": "Date", "align": "left", "width": 115},
+		{"label": _("Source"), "fieldname": "source", "fieldtype": "Data", "align": "left", "width": 240},
 		{"label": _("FastBound"), "fieldname": "fastbound", "fieldtype": "HTML", "width": 120},
 	]
 
@@ -131,4 +131,4 @@ def _fastbound_link(item_id, account):
 	if not item_id:
 		return '<span class="text-muted">&mdash;</span>'
 	path = f"/{quote(account)}/Items/{quote(str(item_id))}" if account else f"/Items/{quote(str(item_id))}"
-	return f'<a href="{_FB_BASE}{path}" target="_blank" rel="noopener">&#8599; {_("FastBound")}</a>'
+	return f'<a href="{_FB_BASE}{path}" target="_blank" rel="noopener">{_("Open")}</a>'

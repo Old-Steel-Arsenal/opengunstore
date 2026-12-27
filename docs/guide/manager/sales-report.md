@@ -14,7 +14,7 @@ Open it from the sidebar: **Sales**, then **Sales report**.
 Every finished sale is counted once:
 
 - Counter sales from the register, channel **POS**. They show the moment they are rung up, before the nightly close.
-- Orders, channel **Web**, **GunBroker** or **Manual**, depending on where the order came from.
+- Orders, channel **Web**, **GunBroker** or **Manual**, depending on where the order came from. A web order picked up at the counter counts as **Web**.
 
 How the report avoids counting a sale twice is on [For the bookkeeper](../admin/bookkeeper-month-end.md#sales-report-what-it-reads).
 
@@ -90,19 +90,11 @@ Click the Invoice link to open the sale. The Customer and serial links open thei
 
 ## Before you quote a number
 
-- A flagged row understates cost. A warning symbol means a gun on that sale has no purchase price, so profit looks too good. [Fix the cost](../stock/corrections.md) first.
+- A number with a dotted underline has a note. Hold the pointer over it to read it. An orange one needs someone to act.
+- **Cost understated** means a gun on that sale has no purchase price, so profit looks too good. [Fix the cost](../stock/corrections.md) first.
 - A GunBroker sale shows zero sales tax. That is correct: GunBroker collects and pays it as the marketplace.
 - Marketplace fees are not cost. They sit in Channel Fees, so a gun costs the same on every channel.
-- A refunded web order lowers tax and shipping, not the goods line.
+- A refunded web order comes off its own sale, on the day of that sale. Refunded goods lower Net Sales. Refunded tax and shipping lower the tax and shipping.
 - Net Sales is higher than the books' income by the period's trade-in allowances. Profit still agrees.
 
-Click **Flags…** on the toolbar for the full symbol list:
-
-| Symbol | Means |
-|---|---|
-| Warning, orange | Cost understated, or line tax disagrees with the tax charged |
-| Dot, orange | A charge that is neither sales tax nor shipping |
-| Half circle, blue | A trade-in allowance on this sale |
-| Triangle, teal | A consigned gun: profit is the store's commission |
-
-Before anyone uses this report for a filing, the Cost Flags or Data Flags card must read **Clean**. How the report compares with the books is on [For the bookkeeper](../admin/bookkeeper-month-end.md#sales-report-and-the-books).
+Click **Flags…** on the toolbar for the list of notes. Before anyone uses this report for a filing, the Cost Flags or Data Flags card must read **Clean**. How the report compares with the books is on [For the bookkeeper](../admin/bookkeeper-month-end.md#sales-report-and-the-books).

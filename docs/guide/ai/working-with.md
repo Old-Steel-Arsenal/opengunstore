@@ -6,7 +6,7 @@ For anyone using a connected assistant day to day. It explains how to ask so the
 
 An assistant works best with the same things a new coworker would need.
 
-- **Say what you want and for when.** "Sales for last week" leaves it to guess; "Sales from Monday Oct 27 to Sunday Nov 2, firearms and accessories separately" does not.
+- **Say what you want and for when.** "Sales for last week" leaves it to guess; "Sales from Monday Oct 27 to Sunday Nov 2, firearms and accessories separately" does not. If goods came in or a refund went out before today, give that date, or it is booked as today.
 - **Name the thing exactly.** Give the serial number, the customer's full name or phone number, the order number or the SKU. A gun described as "the black Glock" may match several.
 - **Ask for the format you need.** A short list, a table, totals only, or a draft email.
 - **One change at a time.** Ask it to look first, read what it found, then ask for the change.
@@ -14,12 +14,16 @@ An assistant works best with the same things a new coworker would need.
 
 ## When it wants to change something
 
-Before any change, the assistant stops and tells you what it is about to do, then waits for you. This is the moment that matters.
+Before a sale, a payment, a stock or bound-book entry, a listing or a deletion, the assistant has to get your yes. Some assistants show a form headed `Confirm on <your POS address>` that names the step and the record. Others ask in the chat.
 
-1. Read the gun, the serial, the customer and the amount it names. With more than one store connected, it also names the store; check that too.
-2. If anything is wrong, say no and correct it: "No, the serial is BX4471, not BX4417."
-3. If it is right, say yes. It then does the step and tells you the result.
+1. Read the gun, the serial, the customer and the amount. The form often gives only a record number, so have the assistant state the rest in the chat first. With more than one store connected, check the address too.
+2. If anything is wrong, decline and correct it: "No, the serial is BX4471, not BX4417."
+3. If it is right, send the form with **Confirm** ticked, or say yes in the chat. It then does the step and tells you the result.
 4. Check the result on screen the first few times.
+
+Several changes can come as one list. Read every line: one yes runs them all in order, and an error stops the rest.
+
+Some edits go through without a form: a field on a record, such as a price or a phone number, a scan in a stocktake count, moving a gun between storage locations, a note, or, for an administrator, a setting. Ask it to tell you first, and check them on screen.
 
 Never tell it to skip the confirmation. If it did something you did not expect, stop and tell your manager; the **Connector Audit Log** shows exactly what it did.
 

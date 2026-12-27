@@ -13,7 +13,7 @@ Every morning at 7 AM store time, the system charges the saved card of each memb
 | The card is declined, and there are no grace days | **Suspended**. Benefits stop |
 | Auto-renew is off | The membership ends after its last paid day |
 
-Members who pay yearly or for a whole term get a reminder email first. Monthly members do not.
+Members who pay yearly or for a whole term get a reminder email first. Monthly members get one only before a new term starts.
 
 ## Take a late payment
 
@@ -21,9 +21,13 @@ Members who pay yearly or for a whole term get a reminder email first. Monthly m
 2. Click **Take payment**.
 3. Choose how the customer pays and finish.
 
-To use a new card for later renewals too, click **Change card** or **Save card**.
+To charge later renewals to another saved card, click **Change card**.
 
 A **Past Due** member keeps the same renewal dates. A **Suspended** member starts again on the day they pay, and is not charged for the time in between.
+
+If a member is still **Suspended** after they paid an old invoice, that invoice was for a period that is over. Click **Take payment** to start a new one.
+
+If a manager already set the membership to stop at the term end, the end date stays. When no full period fits before it, cancel the membership and sell a new one.
 
 ## Check the Needs attention list
 
@@ -41,7 +45,7 @@ For managers. Look at it once a day.
 | **Drop** | Removes a sign-up that was never paid |
 | **Cancel** | Ends the membership |
 
-If there is no **Retry card**, the saved card cannot be charged. Call the customer for a new one.
+If there is no **Retry card**, the saved card cannot be charged. Call the customer and take the payment another way.
 
 ### When a charge is not confirmed
 
@@ -49,8 +53,8 @@ Sometimes the card company does not answer. The system does not charge again by 
 
 1. Click **Look up card charge**.
 2. If it is still not confirmed, look for the charge on your card company's website.
-3. If there is no charge there, open the invoice from the row and click **Charge saved card**.
-4. Click **Release as not charged**.
+3. If there is no charge there, open the invoice from the row, click **Charge saved card**, then **Charge**. It looks the first charge up and does not charge again.
+4. Fill in **What you checked in the portal** and click **Release as not charged**.
 
 ## Renewal settings
 
@@ -65,7 +69,8 @@ For managers. Click **Renewal settings** on the Memberships page.
 
 | You see | Fix |
 |---|---|
-| **No saved card** | Click **Save card**, or take the payment another way |
+| **No saved card** | Click **Save card** if the customer has another saved card. If not, their next payment on the card reader saves one |
 | **Verification needed** | [Check the customer's proof](verification.md), then take the payment |
 | A warning that renewals are not charged automatically | Turn on **Charge renewals automatically** |
+| A paid member is **Suspended** or **Pending** again | Their payment was cancelled in the books. Ask your bookkeeper before you charge again |
 | Many members failed on the same day | Ask your administrator to check the connection to the card company |

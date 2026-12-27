@@ -31,8 +31,9 @@ from __future__ import annotations
 
 import frappe
 
-from ffl_core.firearm import _is_firearm_row, is_firearm_item
-from ffl_woo_sync.woocommerce.mapping import COPY_ITEM_FIELDS, MAP_ITEM_FIELDS
+from ffl_core.firearm import _is_firearm_row, is_firearm_item, is_per_serial_priced
+from ffl_woo_sync.woocommerce.distributor import queue_stock_refresh
+from ffl_woo_sync.woocommerce.mapping import COPY_ITEM_FIELDS, MAP_ITEM_FIELDS, listed_guns
 
 # ---------------------------------------------------------------------------
 # WooCommerce-relevant fields per doctype
@@ -181,25 +182,40 @@ def on_item_update(doc, method=None) -> None:
 	if _skip_push():
 		return
 
-	# A variant switched off (an unticked row of an item that comes in options): its
-	# variation comes off sale. A machine take-down, not a human delist — switching the
-	# variant back on is an ordinary save, whose push below publishes it again.
-	if (doc.get("variant_of") and doc.get("disabled") and doc.has_value_changed("disabled")
-			and (doc.woo_product_id or "")):
+	per_gun = is_per_serial_priced(doc) and not doc.get("has_variants")
+	# An Item switched off (or a variant: an unticked row of an item that comes in options),
+	# or a model now sold gun by gun: its product comes off sale, and no edit made meanwhile
+	# puts it back. A machine take-down, not a human delist: switching it on again, or
+	# Uniform Pricing back on, is a save whose push publishes it.
+	if (doc.woo_product_id or "") and (doc.get("disabled") or per_gun):
+		if doc.get("woo_listed"):
+			frappe.enqueue(
+				"ffl_woo_sync.woocommerce.tasks.delist_item_task",
+				queue="long",
+				enqueue_after_commit=True,
+				item_code=doc.name,
+			)
+		if not per_gun:
+			return
+
+	# A model whose guns are listed one by one: their pages go to stock 0 with it, and back.
+	# Pages taken down while it sold as one product return when Uniform Pricing goes off.
+	split = per_gun and doc.has_value_changed("uniform_sell_price")
+	if per_gun and (split or doc.has_value_changed("disabled")) and listed_guns(doc.name):
 		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.delist_item_task",
+			"ffl_woo_sync.woocommerce.tasks.push_guns_task",
 			queue="long",
 			enqueue_after_commit=True,
 			item_code=doc.name,
+			relist=bool(split and not doc.get("disabled")),
 		)
-		return
 
 	gallery_chg = _gallery_changed(doc)
 	watched = _ITEM_WOO_FIELDS + _extension_push_fields("Item")
 	map_chg = (doc.get_doc_before_save() is not None
 		and any(doc.has_value_changed(f) for f in _ITEM_MAP_FIELDS))
 
-	if (doc.woo_product_id or "") and (
+	if (doc.woo_product_id or "") and not per_gun and (
 		any(doc.has_value_changed(f) for f in watched) or gallery_chg or map_chg
 	):
 		frappe.enqueue(
@@ -310,9 +326,9 @@ def _enqueue_item_stock(item_code: str, item_row: dict) -> None:
 	no per-serial listing, so a hold reaches the storefront as a changed count
 	(``mapping.stock_for_item`` subtracts the same holds).
 
-	``_maybe_push_stock_from_sle`` keeps its own copy on purpose: a stock
-	movement is a bulk path and rides the ``long`` queue, while a counter hold is
-	a cashier waiting on a storefront that still says "in stock".
+	A stock movement goes another way (``_maybe_push_stock_from_sle``): it is a bulk
+	path, batched on the ``long`` queue, while a counter hold is a cashier waiting on
+	a storefront that still says "in stock".
 	"""
 	if item_row.get("woo_product_id"):
 		frappe.enqueue(
@@ -504,9 +520,8 @@ def on_pos_draft_change(doc, method=None) -> None:
 	(``ffl_core.reservations._draft_pos_serials``), which is hours or days
 	before the invoice is submitted. Until this hook existed, nothing told
 	WooCommerce: the only POS Invoice events wired here were submit and cancel,
-	and a draft fires neither. That is the eleven-day half of DISP-2026-02000 —
-	a gun parked behind a pending 4473 on 8/29, still buyable online, sold on
-	the web on 9/9.
+	and a draft fires neither. One gun parked behind a pending 4473 stayed
+	buyable online for eleven days, and sold there.
 
 	Delegates to :func:`on_invoice_change`, which already knows how to reconcile
 	both listing shapes off an invoice's rows; the only thing added here is
@@ -641,9 +656,6 @@ def _maybe_push_stock_from_sle(sle) -> None:
 		return
 
 	if item_row.get("woo_product_id"):
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.push_stock_task",
-			queue="long",
-			enqueue_after_commit=True,
-			item_code=item_code,
-		)
+		# Collected until the commit: a receipt or a count of 1,000 lines is one job of ten
+		# requests, not 1,000 jobs on the one long worker.
+		queue_stock_refresh(item_code, retry=True)

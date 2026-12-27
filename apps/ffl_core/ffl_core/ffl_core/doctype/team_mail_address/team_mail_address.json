@@ -24,7 +24,7 @@
    "options": "Group\nMailbox",
    "default": "Group",
    "label": "Type",
-   "description": "Mailbox: a real mailbox with its own Email Account; replies to its mail go out from it. Group: a group or alias without a mailbox of its own.",
+   "description": "Mailbox has its own Email Account. Group is an alias without one.",
    "in_list_view": 1,
    "reqd": 1
   },
@@ -33,7 +33,7 @@
    "fieldtype": "Link",
    "options": "Email Account",
    "label": "Collected by",
-   "description": "The Email Account that brings this address's mail into CRM; staff mailboxes then leave it alone. Required for a mailbox. Left empty for a group, every staff mailbox that gets the mail keeps one copy.",
+   "description": "The Email Account that brings this mail into CRM. Blank on a group lets staff mailboxes do it.",
    "in_list_view": 1
   },
   {
@@ -42,12 +42,12 @@
    "options": "Pool\nRound robin",
    "default": "Pool",
    "label": "New leads",
-   "description": "Pool: a new lead has no owner until someone replies to it from CRM. Round robin: CRM's own Assignment Rule on leads picks the owner.",
+   "description": "Pool leaves a lead without an owner until someone replies. Round robin uses the CRM assignment rule.",
    "in_list_view": 1
   }
  ],
  "links": [],
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Team Mail Address",

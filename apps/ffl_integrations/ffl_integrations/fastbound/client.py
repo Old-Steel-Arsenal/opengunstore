@@ -23,6 +23,7 @@ from urllib.parse import quote, urljoin
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 from ffl_core.credentials import RedactedBasicAuth, RedactedRepr
 import requests
 from requests.adapters import HTTPAdapter
@@ -48,7 +49,7 @@ PUSHABLE_DISPOSITION_TYPES = TRANSFER_DISPOSITION_TYPES | DESTRUCTION_DISPOSITIO
 # FastBound's wording when an UNCOMMITTED disposition is sitting on the item:
 # "Item 00843 has already been added to another disposition." Matched (lowercased,
 # fragment only — the item number and punctuation vary) so that only this 400 is
-# rewritten into the abandoned-4473 advice. DISP-2026-02000.
+# rewritten into the abandoned-4473 advice.
 #
 # Matched against FastBoundError.body — the WHOLE response — and not against the
 # message, which carries only the first 500 characters: a body that puts this
@@ -121,6 +122,12 @@ def _said_item_is_held(exc: FastBoundError) -> bool:
 	return _HOLD_400_FRAGMENT in (getattr(exc, "body", "") or str(exc)).lower()
 
 
+# Contact searches read the list to its end, 100 at a time (FastBound's most per page).
+# lazy: 50,000 contacts; past that the search raises, and the ceiling needs raising.
+_CONTACT_PAGE_SIZE = 100
+_CONTACT_MAX_PAGES = 500
+
+
 # The FastBound API version this client is written against, sent as
 # ``x-api-version``. A constant, not a setting: the request shapes below are
 # tied to it, so it is not something to change from a form.
@@ -152,9 +159,8 @@ class FastBoundConfig(RedactedRepr):
 		from ffl_integrations.integration_gate import fastbound_enabled
 		if not fastbound_enabled():
 			raise FastBoundConfigError(
-				"FastBound integration is switched off (FastBound Settings → Enable "
-				"FastBound). A&D records are being kept locally only; "
-				"re-enable it to sync with the bound book.")
+				"FastBound is switched off (FastBound Settings → Enable FastBound). A&D records are kept in "
+				"the POS only.")
 		s = frappe.get_single(SETTINGS_DOCTYPE)
 		if not s.account_num:
 			raise FastBoundConfigError("FastBound Settings: Account Number is empty.")
@@ -173,11 +179,8 @@ class FastBoundConfig(RedactedRepr):
 			# in; clearing it (a mis-click, a re-install, a restored backup, a
 			# fixture reload) must stop the integration, not redirect it.
 			raise FastBoundConfigError(
-				"FastBound Settings: Base URL is empty. Set it in FastBound Settings "
-				"→ Base URL: the production ledger URL on the production site, and "
-				"the FastBound test account's URL on every dev/test site. It is "
-				"deliberately not defaulted — a default would silently point a new "
-				"site at the live bound book.")
+				"FastBound Settings: Base URL is empty. Enter the live account's URL on the store's own "
+				"site, and the test account's URL on a test site.")
 		return cls(
 			account_num=s.account_num,
 			api_key=api_key,
@@ -192,6 +195,8 @@ class FastBoundClient:
 	def __init__(self, config: FastBoundConfig, session: requests.Session | None = None) -> None:
 		self.config = config
 		self.session = session or self._build_session()
+		# FFL contacts already found, by number: a receipt asks for its dealer once per gun.
+		self._ffl_contacts: dict[str, dict] = {}
 
 	@classmethod
 	def from_settings(cls) -> "FastBoundClient":
@@ -264,23 +269,30 @@ class FastBoundClient:
 		json_body: Any | None = None,
 		accept: str | None = None,
 	) -> requests.Response:
-		"""One authenticated call; raises FastBoundError on ≥400, else returns the
+		"""One authenticated call; raises FastBoundError on ≥400 or no answer, else returns the
 		raw response (``_request`` parses JSON, ``download_4473_pdf`` takes bytes)."""
 		# FastBound auth: HTTP Basic with the API key as username and an
 		# empty password. There's no separate secret — the key alone
 		# is the credential. (Their swagger doesn't formalise auth, but
 		# that's the documented scheme on cloud.fastbound.com.)
-		response = self.session.request(
-			method,
-			self._url(path),
-			params=params,
-			json=json_body,
-			headers=self._headers({"Accept": accept} if accept else None),
-			# Not a bare tuple: that sits raw in Session.request's `auth` local
-			# on every failure and the Error Log prints it (ffl_core.credentials).
-			auth=RedactedBasicAuth(self.config.api_key, ""),
-			timeout=self.config.timeout,
-		)
+		try:
+			response = self.session.request(
+				method,
+				self._url(path),
+				params=params,
+				json=json_body,
+				headers=self._headers({"Accept": accept} if accept else None),
+				# Not a bare tuple: that sits raw in Session.request's `auth` local
+				# on every failure and the Error Log prints it (ffl_core.credentials).
+				auth=RedactedBasicAuth(self.config.api_key, ""),
+				timeout=self.config.timeout,
+			)
+		except requests.RequestException as exc:
+			# Also the adapter giving up on 429 / 5xx. Only the type: the text holds a URL that
+			# can name a person. requests' frames stay: the Error Log does not follow `from exc`.
+			raise FastBoundError(
+				f"{method} {path}: FastBound did not answer ({type(exc).__name__})"
+			).with_traceback(exc.__traceback__) from exc
 		if response.status_code >= 400:
 			raise FastBoundError(
 				f"{method} {path} → {response.status_code}: {response.text[:500]}",
@@ -370,15 +382,15 @@ class FastBoundClient:
 		name for individuals (which also adopts a contact created outside our push,
 		e.g. by a prior 4473 or directly in FastBound).
 		"""
+		if getattr(acq, "source_type", None) == "FFL Dealer" and getattr(acq, "source_ffl", None):
+			found = self.find_contact_by_ffl_number(acq.source_ffl)
+			return (found or {}).get("id") or (found or {}).get("contactId")
 		ext = _contact_external_id(acq)
 		if ext:
 			found = self.find_contact_by_external_id(ext)
 			cid = (found or {}).get("id") or (found or {}).get("contactId")
 			if cid:
 				return cid
-		if getattr(acq, "source_type", None) == "FFL Dealer" and getattr(acq, "source_ffl", None):
-			found = self.find_contact_by_ffl_number(acq.source_ffl)
-			return (found or {}).get("id") or (found or {}).get("contactId")
 		first, _middle, last = _individual_name(acq)
 		if first or last:
 			found = self.find_contact_by_name(first, last)
@@ -406,19 +418,19 @@ class FastBoundClient:
 			if not item or any(str(item.get(f) or "").strip().casefold() != str(ours[f] or "").strip().casefold()
 					for f in ("manufacturer", "model", "caliber")):
 				raise FastBoundError(
-					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and refuses "
-					f"another. FastBound's Settings > Items > Duplicate Item Check decides this (Serial Only, the "
-					f"default, allows one). Change it there, then try again. Nothing was linked.", terminal=True)
+					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and "
+					"refuses another. If this is a second gun, change Settings > Items > Duplicate Item "
+					"Check in FastBound, then try again.", terminal=True)
 		else:
 			item = self.find_item_by_serial(serial, skip=_held_by_another_serial(key))
 		if not item:
 			raise FastBoundError(
-				f"Acquisition {acq.name}: FastBound reports serial {serial!r} already "
-				f"acquired, but no matching item was found to adopt.", terminal=True)
+				f"Acquisition {acq.name}: FastBound says serial {serial!r} is already acquired, but no "
+				"matching item was found. Look for the gun in FastBound.", terminal=True)
 		if self._item_is_disposed(item) or item.get("deleted"):
 			raise FastBoundError(
-				f"Acquisition {acq.name}: serial {serial!r} is in FastBound but "
-				f"DISPOSED/deleted — refusing to auto-adopt; resolve manually.", terminal=True)
+				f"Acquisition {acq.name}: serial {serial!r} is in FastBound, but disposed or deleted. "
+				"Correct it in FastBound by hand.", terminal=True)
 		item_id = item.get("id") or item.get("itemId")
 		acq_id = self.find_acquisition_id_by_item(item_id) or item_id
 		# adopted=True: acq_id is a PRE-EXISTING acquisition (it can hold other
@@ -464,11 +476,9 @@ class FastBoundClient:
 				or self._item_is_disposed(holder)
 			if not closed:
 				raise FastBoundError(
-					f"External ID {ext!r} is held by ACTIVE FastBound item "
-					f"#{holder.get('itemNumber')} — a duplicate acquisition, not a "
-					f"returned gun. Resolve which record is real, then link with "
-					f"ffl_integrations.fastbound.reconcile.reconcile_record_to_fastbound "
-					f"or delete the duplicate; nothing was changed.", terminal=True)
+					f"FastBound item #{holder.get('itemNumber')} is still in stock with the same ID "
+					f"({ext!r}), so this looks like a second entry for one gun. Link the right one with "
+					"Reconcile to FastBound, or delete the duplicate in FastBound. Nothing was changed.", terminal=True)
 			holder_id = holder.get("id") or holder.get("itemId")
 			if not holder_id:
 				continue  # can't address the holder — not self-healable here
@@ -540,8 +550,7 @@ class FastBoundClient:
 				# orphan bound-book acquisition.
 				try:
 					acq.add_comment("Comment",
-						"Reacquisition of a returned gun: freed the previous cycle's "
-						"FastBound externalId — " + "; ".join(
+						"The returned gun was received again. Its old FastBound entry got a new ID: " + "; ".join(
 							f"item #{r['item_number']}: {r['from']} → {r['to']}"
 							for r in renames))
 				except Exception:
@@ -578,6 +587,77 @@ class FastBoundClient:
 		]
 		return {"acquisitionId": fb_id, "items": items}
 
+	def amend_acquired_item(self, item_id: str, acq) -> None:
+		"""Write an amended acquisition over the bound-book item its predecessor made:
+		the gun, the date, type and cost, then who the seller is. A seller FastBound already
+		knows keeps the name and address on file there, because the contact is shared by every
+		gun bought from them: acquisition_differences tells about those. Repeating it is
+		harmless, so a push that failed halfway is run again whole."""
+		body = self._acquisition_payload(acq)
+		current = self.get_item(item_id)
+		book = current or {}
+		# A placeholder for a blank of ours never replaces what the book says.
+		fields = {k: v for k, v in body["items"][0].items() if k != "externalId" and v != "Unknown"}
+		if book.get("type") and not (frappe.db.get_value("Serial No", acq.serial, "firearm_type")
+				or frappe.db.get_value("Item", acq.item, "firearm_type")):
+			del fields["type"]
+		# Our default acquisition type replaces one we may have sent, never another a person set there.
+		before = frappe.db.get_value("FFL Acquisition", acq.amended_from,
+			["transaction_type", "source_type"], as_dict=True)
+		sent = {"", _acquire_type(before), *_DEFAULT_ACQUIRE_TYPES.values()}
+		if acq.transaction_type or (book.get("acquisitionType") or "") in sent:
+			fields["acquisitionType"] = body["type"]
+		self.update_item(item_id, {**fields, "acquire_Date": body["date"]}, current=current)
+		contact_id = self._resolve_existing_contact_id(acq) or (
+			self._request("POST", "Contacts", json_body=body["contact"]) or {}).get("id")
+		if not contact_id:
+			raise FastBoundError("POST Contacts returned no id")
+		self._request("PUT",
+			f"Items/{quote(item_id, safe='')}/AcquisitionContact/{quote(contact_id, safe='')}")
+
+	def acquisition_differences(self, item_id: str, acq) -> dict[str, tuple[str, str]]:
+		"""Where a bound-book item disagrees with the acquisition linked to it, as
+		``{what: (FastBound's value, ours)}`` for seller, a private seller's address, date,
+		type and cost. A value either side leaves blank, or only guessed at (our default type,
+		our "Unknown" address), is no difference."""
+		item, ours = self.get_item(item_id) or {}, self._acquisition_payload(acq)
+		contact, out = ours["contact"], {}
+
+		def person(first, last):
+			return " ".join(p for p in (str(first or "").strip(), str(last or "").strip()) if p)
+
+		licence, ffl = _normalize_ffl(item.get("acquire_License")), _normalize_ffl(contact.get("fflNumber"))
+		theirs = person(item.get("acquire_FirstName"), item.get("acquire_LastName")) \
+			or item.get("acquire_LicenseName") or item.get("acquire_Organization") or licence
+		mine = person(contact.get("firstName"), contact.get("lastName")) or contact.get("licenseName") or ffl
+		# A renewed licence changes only its 9th and 10th characters: still the same dealer.
+		same = licence[:8] + licence[10:] == ffl[:8] + ffl[10:] if (licence or ffl) \
+			else theirs.casefold() == mine.casefold()
+		if theirs and mine and not same:
+			out["seller"] = (theirs, mine)
+		there = [str(item.get(f"acquire_{f}") or "").strip() for f in ("Address1", "City", "State", "Postal")]
+		here = [str(contact.get(f"premise{f}") or "") for f in ("Address1", "City", "State", "ZipCode")]
+		here = ["" if part in _ADDRESS_PLACEHOLDER.values() else part for part in here]
+		if not here[1]:
+			here[2] = ""  # no city: the state is only the store's own (_placeholder_address)
+
+		def plain(part, of=None):
+			return "".join(ch for ch in part[:of] if ch.isalnum()).casefold()
+
+		if not ffl and any(t and m and plain(t, of) != plain(m, of)
+				for t, m, of in zip(there, here, (None, None, None, 5))):  # a ZIP may carry its last four
+			out["address"] = tuple(", ".join(filter(None, side)) for side in (there, here))
+		dates = str(item.get("acquire_Date") or "")[:10], str(ours["date"] or "")[:10]
+		if all(dates) and dates[0] != dates[1]:
+			out["date"] = dates
+		types = str(item.get("acquisitionType") or "").strip(), (acq.get("transaction_type") or "").strip()
+		if all(types) and types[0].casefold() != types[1].casefold():
+			out["type"] = types
+		costs = flt(item.get("cost"), 2), flt(acq.get("cost"), 2)
+		if all(costs) and costs[0] != costs[1]:
+			out["cost"] = tuple(f"{c:.2f}" for c in costs)
+		return out
+
 	def delete_acquisition(self, fastbound_id: str) -> None:
 		"""DELETE /api/Acquisitions/{id}. 404 is a no-op — and it does NOT mean the
 		firearm left the book: committing consumes the pending acquisition, so the
@@ -612,8 +692,7 @@ class FastBoundClient:
 			current = self.get_item(item_id)
 		if current is None:
 			raise FastBoundError(
-				f"update_item: FastBound item {item_id!r} not found (404) — cannot "
-				f"edit a bound-book item that is absent.",
+				f"FastBound item {item_id!r} was not found (404), so it cannot be edited.",
 				status_code=404, terminal=True,
 			)
 		# Read-merge-write: preserve the current writable fields, then overlay the
@@ -662,8 +741,7 @@ class FastBoundClient:
 		current = self.get_item(item_id)
 		if current is None:
 			raise FastBoundError(
-				f"update_item_serial: FastBound item {item_id!r} not found (404) — "
-				f"cannot correct the serial of an absent bound-book item.",
+				f"FastBound item {item_id!r} was not found (404), so its serial cannot be corrected.",
 				status_code=404, terminal=True,
 			)
 		fields: dict[str, Any] = {"serial": new_serial}
@@ -753,16 +831,15 @@ class FastBoundClient:
 			seen += take
 		else:
 			raise FastBoundError(
-				f"Item search for serial {serial!r} scanned {seen} items without "
-				f"exhausting the list — aborting to avoid a wrong match.")
+				f"The search for serial {serial!r} read {seen} FastBound items without reaching the end, so "
+				"nothing was matched.")
 		in_stock = {k: v for k, v in matches.items() if not v.get("disposed")}
 		pool = in_stock or matches
 		if len(pool) > 1:
 			numbers = ", ".join(sorted(f"#{v.get('itemNumber') or k}" for k, v in pool.items()))
 			raise FastBoundError(
-				f"{len(pool)} in-stock FastBound items match serial {serial!r} ({numbers}) — "
-				f"refusing to guess which to adopt. Link the right one by its item number "
-				f"with Reconcile to FastBound.")
+				f"{len(pool)} in-stock FastBound items match serial {serial!r} ({numbers}). Link the right "
+				"one by its item number with Reconcile to FastBound.")
 		return next(iter(pool.values())) if pool else None
 
 	def find_acquisition_id_by_item(self, item_id: str) -> str | None:
@@ -917,8 +994,7 @@ class FastBoundClient:
 		again. Here it has not: an UNCOMMITTED disposition — nearly always an
 		abandoned 4473 wizard — is holding the item, the bound book still shows
 		it available, and the moment somebody finishes or deletes that
-		disposition this push succeeds unchanged. DISP-2026-02000 is that story
-		end to end, including the self-heal.
+		disposition this push succeeds unchanged.
 
 		Which is why the caller must NOT mark the resulting error terminal, and
 		why this exists at all: the raw 400 names an item number and no owner, so
@@ -950,8 +1026,7 @@ class FastBoundClient:
 			str(disp.get("date") or "")[:10]) if b]
 		if bits:
 			detail = " — " + ", ".join(bits)
-		return (f"disposition {disp_id}{detail}, holding FastBound item #{num} "
-			f"(the item is NOT disposed)")
+		return f"disposition {disp_id}{detail}, holding FastBound item #{num} (the gun is not disposed)"
 
 	def _cr_contact_payload(self, ffl: str, disp) -> dict:
 		"""Inline FastBound contact for a Type 03 (Curio & Relic) recipient.
@@ -1030,8 +1105,8 @@ class FastBoundClient:
 				or getattr(disp, "gunbroker_order", "")
 				or disp.name)
 			raise FastBoundError(
-				f"C&R contact for {ffl} is incomplete (missing: {', '.join(missing)}) — "
-				f"re-run the C&R verification on {where}, then retry the push.")
+				f"The C&R contact for {ffl} is incomplete (missing: {', '.join(missing)}). Run the C&R "
+				f"check on {where} again, then retry the push.")
 		return contact
 
 	def post_disposition(self, disp) -> str:
@@ -1050,8 +1125,8 @@ class FastBoundClient:
 		fb_item_id = fb_item_id or self.get_item_id_by_serial(serial)
 		if not fb_item_id:
 			raise FastBoundError(
-				f"Disposition {disp.name}: firearm serial {serial!r} not found in "
-				f"FastBound — was its acquisition pushed?")
+				f"Disposition {disp.name}: serial {serial!r} was not found in FastBound. Check that its "
+				"acquisition was sent.")
 
 		date_iso = (disp.disposition_date.isoformat()
 			if hasattr(disp.disposition_date, "isoformat") else disp.disposition_date)
@@ -1127,20 +1202,18 @@ class FastBoundClient:
 				existing = self._existing_disposition_summary(fb_item_id)
 				if existing:
 					raise FastBoundError(
-						f"Disposition {disp.name}: firearm serial {serial!r} is already "
-						f"disposed in FastBound ({existing}) and cannot be disposed again. "
-						f"If that is this same transfer, link this record to it with "
-						f"ffl_integrations.fastbound.reconcile.reconcile_record_to_fastbound "
-						f"(pass the FastBound item number); if it is wrong, void it in "
-						f"FastBound (or cancel this sale if it is a duplicate). Then retry.",
+						f"Disposition {disp.name}: serial {serial!r} is already disposed in FastBound "
+						f"({existing}). If that is this same transfer, link this record to it with "
+						"Reconcile to FastBound and its item number. If it is wrong, void it in FastBound "
+						"(or cancel this sale if it is a duplicate), then retry.",
 						status_code=exc.status_code,
 						terminal=True,
 					) from exc
 				# Not disposed, but something else in FastBound is holding the
 				# item: "Item 00843 has already been added to another
 				# disposition." The raw 400 names the item and not the owner, so
-				# the operator has nowhere to go — DISP-2026-02000 took a manual
-				# FastBound hunt to find an abandoned 4473 wizard.
+				# the operator has nowhere to go: finding the abandoned 4473
+				# wizard took a manual hunt in FastBound.
 				#
 				# Deliberately NOT terminal. The hold is temporary by nature:
 				# finish or delete that disposition and this same push succeeds,
@@ -1158,14 +1231,10 @@ class FastBoundClient:
 					if _said_item_is_held(exc) else None)
 				if holder:
 					raise FastBoundError(
-						f"Disposition {disp.name}: firearm serial {serial!r} is already "
-						f"attached to another, uncommitted disposition in FastBound "
-						f"({holder}) — usually a 4473 that was started in FastBound and "
-						f"abandoned. Open that disposition in FastBound and either "
-						f"finish it or delete it (from POS: Pending 4473 Orders → "
-						f"\"Clear Abandoned Order\"), then retry this push — the daily "
-						f"reconcile will also pick it up on its own once the item is "
-						f"free. FastBound said: {exc}",
+						f"Disposition {disp.name}: serial {serial!r} is on another, uncommitted disposition "
+						f"in FastBound ({holder}), usually an abandoned 4473. Finish or delete it in "
+						"FastBound (in the POS: Pending 4473 Orders → \"Clear Abandoned Order\"), then "
+						f"retry. FastBound said: {exc}",
 						status_code=exc.status_code,
 					) from exc
 			if not newer:
@@ -1182,8 +1251,8 @@ class FastBoundClient:
 			fb_id = item.get("dispositionId")
 		if not fb_id:
 			raise FastBoundError(
-				f"Disposition {disp.name}: CreateAndCommit succeeded but no disposition "
-				f"id was found on item {fb_item_id}.")
+				f"Disposition {disp.name}: FastBound accepted it, but item {fb_item_id} shows no "
+				"disposition. Check it in FastBound.")
 		return fb_id
 
 	def delete_disposition(self, fastbound_id: str) -> None:
@@ -1217,97 +1286,79 @@ class FastBoundClient:
 				return None
 			raise
 
+	def _iter_contacts(self, **filters) -> Iterator[dict]:
+		"""Every contact `GET /Contacts` returns for `filters`, to the end of the list.
+		FastBound may ignore a filter, so callers compare again. Raises rather than
+		stop short: "not found" on a list read halfway would make the caller create a
+		DUPLICATE contact (FastBound then 400s on the existing one)."""
+		# FastBound `skip` is a page index, not a record offset (see iter_items).
+		for page in range(_CONTACT_MAX_PAGES):
+			try:
+				res = self._request("GET", "Contacts", params={
+					"take": _CONTACT_PAGE_SIZE, "skip": page, **filters}) or {}
+			except FastBoundError as exc:
+				if exc.status_code == 404:
+					return
+				raise
+			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
+			yield from contacts
+			if len(contacts) < _CONTACT_PAGE_SIZE:
+				return
+		raise FastBoundError(
+			f"The contact search read {_CONTACT_MAX_PAGES * _CONTACT_PAGE_SIZE} contacts without reaching "
+			"the end, so nothing was matched.")
+
 	def find_contact_by_ffl_number(self, ffl_number: str) -> dict | None:
-		"""Paginate /Contacts and return the first contact whose fflNumber
-		matches once dashes/spaces are stripped. FastBound normalises FFL
-		numbers when storing them (`5-99-888-01-9D-26128` becomes
-		`599888019D26128`) and its `/Contacts` list endpoint ignores the
-		fflNumber query parameter, so we filter client-side.
+		"""The contact holding this licence, compared once dashes/spaces are stripped
+		(FastBound stores `5-99-888-01-9D-26128` as `599888019D26128`).
+
+		Cheapest first: a contact this client already found, the externalId our pushes
+		give a dealer, the fflNumber filter, and only then the whole list.
 		"""
 		needle = _normalize_ffl(ffl_number)
 		if not needle:
 			return None
-		# FastBound `skip` is a page index, not a record offset (see iter_items);
-		# advance one page per request and cap the scan at ~2000 contacts.
-		take, page, seen = 100, 0, 0
-		while seen <= 2000:
-			try:
-				res = self._request("GET", "Contacts",
-					params={"take": take, "skip": page}) or {}
-			except FastBoundError as exc:
-				if exc.status_code == 404:
-					return None
-				raise
-			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
-			if not contacts:
-				return None
-			for ct in contacts:
+		found = self._ffl_contacts.get(needle) or self.find_contact_by_external_id(f"ffl-{needle}")
+		if not found:
+			read_all = False
+			for ct in self._iter_contacts(fflNumber=needle):
 				if _normalize_ffl(ct.get("fflNumber")) == needle:
-					return ct
-			if len(contacts) < take:
-				return None
-			page += 1
-			seen += take
-		# Loop exited via the 2000-contact cap, NOT via exhaustion — we did not
-		# scan the whole list. Returning None ("not found") here would make the
-		# caller create a DUPLICATE contact (FastBound then 400s on the existing
-		# FFL), so fail loudly instead.
-		raise FastBoundError(
-			f"Contact search for FFL {ffl_number} scanned {seen} contacts without a "
-			f"match and without exhausting the list — aborting to avoid a duplicate."
-		)
+					found = ct
+					break
+				read_all = True  # another licence came back: the filter is ignored, this IS the list
+			if not found and not read_all:
+				found = next((ct for ct in self._iter_contacts()
+					if _normalize_ffl(ct.get("fflNumber")) == needle), None)
+		if found:
+			self._ffl_contacts[needle] = found
+		return found
 
 	def find_contact_by_name(self, first_name: str, last_name: str) -> dict | None:
 		"""Find an individual contact by first + last name. Returns the matching
 		contact dict, None if none match, and RAISES on more than one match.
 
-		Like `find_contact_by_ffl_number`, FastBound's `/Contacts` list endpoint
-		ignores the firstName/lastName query params, so we paginate and compare
-		client-side (case/space-insensitive). We scan the WHOLE list rather than
-		returning the first hit: two people sharing a name is ambiguous, and
-		linking a regulated bound-book acquisition to the wrong seller is worse
-		than failing loudly — the record stays stuck with a clear error instead.
+		FastBound's `/Contacts` list endpoint may ignore the firstName/lastName query
+		params, so we paginate and compare client-side (case/space-insensitive). We
+		scan the WHOLE list rather than returning the first hit: two people sharing a
+		name is ambiguous, and linking a regulated bound-book acquisition to the wrong
+		seller is worse than failing loudly — the record stays stuck with a clear error
+		instead.
 		"""
 		nf = str(first_name or "").strip().casefold()
 		nl = str(last_name or "").strip().casefold()
 		if not (nf or nl):
 			return None
-		take, page, seen = 100, 0, 0
 		matches: dict[str, dict] = {}  # id -> contact (de-dupes a contact seen across pages)
-		while seen <= 2000:
-			try:
-				res = self._request("GET", "Contacts", params={
-					"take": take, "skip": page,
-					"firstName": first_name, "lastName": last_name,
-				}) or {}
-			except FastBoundError as exc:
-				if exc.status_code == 404:
-					break
-				raise
-			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
-			if not contacts:
-				break
-			for ct in contacts:
-				if (str(ct.get("firstName") or "").strip().casefold() == nf and
-						str(ct.get("lastName") or "").strip().casefold() == nl):
-					cid = ct.get("id") or ct.get("contactId")
-					if cid:
-						matches[cid] = ct
-			if len(contacts) < take:
-				break
-			page += 1
-			seen += take
-		else:
-			# Hit the cap without exhausting the list — a later page could hold
-			# another match, so we can't be sure this name is unique. Fail loud.
-			raise FastBoundError(
-				f"Contact search for {first_name!r} {last_name!r} scanned {seen} "
-				f"contacts without exhausting the list — aborting to avoid a wrong match."
-			)
+		for ct in self._iter_contacts(firstName=first_name, lastName=last_name):
+			if (str(ct.get("firstName") or "").strip().casefold() == nf and
+					str(ct.get("lastName") or "").strip().casefold() == nl):
+				cid = ct.get("id") or ct.get("contactId")
+				if cid:
+					matches[cid] = ct
 		if len(matches) > 1:
 			raise FastBoundError(
-				f"{len(matches)} FastBound contacts match {first_name!r} {last_name!r} — "
-				f"refusing to guess which seller; resolve the duplicate in FastBound."
+				f"{len(matches)} FastBound contacts match {first_name!r} {last_name!r}. Merge the "
+				"duplicates in FastBound, then try again."
 			)
 		return next(iter(matches.values())) if matches else None
 
@@ -1381,15 +1432,6 @@ class FastBoundClient:
 		Our richer source_types (Trade-in / Estate / Pawn) collapse
 		to Individual with the original tag preserved in `note`.
 		"""
-		fb_type_map = {
-			"FFL Dealer": "FFL",
-			"Individual": "Individual",
-			"Trade-in": "Individual",
-			"Estate": "Individual",
-			"Pawn": "Individual",
-			"Manufacturer": "Manufacturer",
-			"Importer": "Importer",
-		}
 		date_iso = (
 			acq.acquisition_date.isoformat()
 			if hasattr(acq.acquisition_date, "isoformat") else acq.acquisition_date
@@ -1483,14 +1525,10 @@ class FastBoundClient:
 			part for part in (amend_tag, base_note, f"Source: {src}" if src else None) if part
 		)
 
-		# Acquisition type: the user-selected FastBound AcquireType when set
-		# (synced from FastBound's SmartList), else the source-type mapping.
-		acq_type = (acq.get("transaction_type") or "").strip() or fb_type_map.get(acq.source_type, "Individual")
-
 		body = {
 			"externalId": acq.name,
 			"date": date_iso,
-			"type": acq_type,
+			"type": _acquire_type(acq),
 			"note": note,
 			"contact": contact,
 			"items": [acquired_item],
@@ -1528,6 +1566,24 @@ def _normalize_ffl(value: str | None) -> str:
 	return "".join(ch for ch in str(value) if ch.isalnum()).upper()
 
 
+_DEFAULT_ACQUIRE_TYPES = {
+	"FFL Dealer": "FFL",
+	"Individual": "Individual",
+	"Trade-in": "Individual",
+	"Estate": "Individual",
+	"Pawn": "Individual",
+	"Manufacturer": "Manufacturer",
+	"Importer": "Importer",
+}
+
+
+def _acquire_type(acq) -> str:
+	"""The bound book's acquisition type: the FastBound AcquireType picked on the record
+	(synced from FastBound's SmartList), else the default for its source type."""
+	return (acq.get("transaction_type") or "").strip() or _DEFAULT_ACQUIRE_TYPES.get(
+		acq.get("source_type"), "Individual")
+
+
 def _individual_name(acq) -> tuple[str, str, str]:
 	"""(first, middle, last) for an individual seller. Prefer the structured
 	first/middle/last captured at receive; fall back to splitting the free-text
@@ -1550,11 +1606,11 @@ def _contact_external_id(acq) -> str | None:
 	"""Stable, unique externalId for the seller contact so re-pushes resolve the
 	same FastBound contact (GetByExternalId) instead of creating a duplicate.
 
-	Individuals key off the linked Customer (`source_customer`). FFL dealers keep
-	their existing FFL-number resolution path untouched — return None so nothing
-	about that flow changes."""
+	Individuals key off the linked Customer (`source_customer`), FFL dealers off
+	their licence number, the same id the disposition push gives a dealer."""
 	if getattr(acq, "source_type", None) == "FFL Dealer":
-		return None
+		ffl = _normalize_ffl(getattr(acq, "source_ffl", None))
+		return f"ffl-{ffl}" if ffl else None
 	cust = (acq.get("source_customer") if hasattr(acq, "get")
 		else getattr(acq, "source_customer", None)) or ""
 	cust = str(cust).strip()

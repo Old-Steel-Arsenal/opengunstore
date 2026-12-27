@@ -17,7 +17,7 @@
    "label": "Offer to Save Cards"
   },
   {
-   "description": "The agreement the customer signs before a card is saved; must be a Per customer template.",
+   "description": "Must be a Per customer template.",
    "fieldname": "card_on_file_template",
    "fieldtype": "Link",
    "label": "Card-on-File Authorization",
@@ -27,7 +27,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-27 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card On File Settings",

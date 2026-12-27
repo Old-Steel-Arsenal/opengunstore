@@ -5,12 +5,14 @@ Pins: ceil(N/100) batch requests, per-item bookkeeping (committed) after success
 per-entry errors falling back to the single-item path without losing the rest,
 and every failure — including a requests timeout, which is not a
 ``WooCommerceError`` — being reported per item like ``push_stock_task`` does,
-without the task raising or re-queueing anything.
+without the task raising. The store's own items then get a push of their own
+(TestSoldOutItemsWhenTheStoreDoesNotAnswer, on real rows and a fake store).
 (The hook side — collect, enqueue once after commit — is in
 test_distributor_listing_push.py.)
 """
 from __future__ import annotations
 
+import contextlib
 import math
 from unittest.mock import MagicMock, patch
 
@@ -18,6 +20,7 @@ import frappe
 import requests
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceError
 
@@ -265,3 +268,64 @@ class TestPushStockBatchTask(_Base):
              patch("ffl_woo_sync.woocommerce.tasks.safe_commit") as commit:
             tasks.push_stock_batch_task([f"I-{n}" for n in range(150)], "retail")
         self.assertEqual(commit.call_count, 2)
+
+
+class TestSoldOutItemsWhenTheStoreDoesNotAnswer(StoreCase):
+    """The store's own accessories have no listing sync that comes back for them."""
+
+    def setUp(self):
+        super().setUp()
+        self.codes = [self.make_item(f"OWN{n}") for n in range(3)]
+        self.pages = [self.list_item(code, stock_quantity=1) for code in self.codes]
+
+    def _stock(self):
+        return [self.shown(page)[1] for page in self.pages]
+
+    def test_each_goes_out_on_its_own_after_a_timeout(self):
+        def request(method, path, *_a):
+            if path == "products/batch":
+                raise requests.exceptions.ReadTimeout("slow")
+
+        self.store.on_request = request
+        with patch("frappe.log_error"):
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
+            self.assertEqual(self._stock(), [1, 1, 1])
+            self.run_jobs()
+        self.assertEqual(self._stock(), [0, 0, 0])
+
+    def test_one_product_that_crashes_the_store_does_not_hold_back_the_rest(self):
+        def request(method, path, _params, body):
+            touched = [row["id"] for row in body["update"]] if path == "products/batch" else [
+                int(path.rsplit("/", 1)[1])] if method == "PUT" else []
+            return (500, {"message": "critical error"}) if self.pages[1] in touched else None
+
+        self.store.on_request = request
+        with patch("frappe.log_error"):
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
+            with contextlib.suppress(Exception):
+                self.run_jobs()
+        self.assertEqual(self._stock(), [0, 1, 0])
+
+    def test_a_refusal_is_not_repeated(self):
+        self.store.on_request = lambda *_a: (403, {"message": "blocked"})
+        with patch("frappe.log_error"):
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
+        self.enqueue.assert_not_called()
+
+    def test_a_drop_ship_listing_waits_for_its_own_sync(self):
+        self.store.on_request = lambda *_a: (500, {"message": "down"})
+        with patch("frappe.log_error"):
+            tasks.push_stock_batch_task(self.codes, retry=self.codes[:1])
+        self.assertEqual([c.kwargs["item_code"] for c in self.enqueue.call_args_list], self.codes[:1])
+
+    def test_a_movement_of_our_own_stock_asks_for_the_retry(self):
+        from ffl_woo_sync.woocommerce import distributor, doc_events
+
+        with patch.dict(frappe.flags, {distributor._STOCK_STATE: None}):
+            distributor.queue_stock_refresh(self.codes[0])
+            doc_events._maybe_push_stock_from_sle(frappe._dict(item_code=self.codes[1]))
+            doc_events._maybe_push_stock_from_sle(frappe._dict(item_code=self.codes[0]))
+            distributor.queue_stock_refresh(self.codes[0])
+            distributor._stock_committed()
+        sent = self.enqueue.call_args.kwargs
+        self.assertEqual((sent["item_codes"], sent["retry"]), (self.codes[:2], self.codes[:2]))

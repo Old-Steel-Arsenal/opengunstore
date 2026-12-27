@@ -750,7 +750,7 @@ class CounterToStoreIntegration(CounterToStoreFixtures):
 			"warehouse": pos.items[0].warehouse})
 		with self.assertRaises(frappe.ValidationError) as cm:
 			pos.save()
-		self.assertIn("ring other items as a separate sale", str(cm.exception))
+		self.assertIn("Ring other items as a separate sale", str(cm.exception))
 		self.assertEqual(len(frappe.get_doc("POS Invoice", ticket).items), 1)
 
 	def test_a_ticket_refuses_more_of_the_ordered_gun_than_the_order_sold(self):

@@ -13,13 +13,15 @@ const returned = {
 	docstatus: 2, return_stock_entry: 'MAT-REC-1',
 };
 
-function openForm(doc, manager = true) {
+function openForm(doc, manager = true, fields = {}) {
 	let refresh, dialog;
 	const buttons = new Map();
 	const requests = [];
 	const messages = [];
 	const frm = {
-		doc, fields_dict: {},
+		doc, fields_dict: fields,
+		set_df_property(fieldname, property, value) { fields[fieldname].df[property] = value; },
+		refresh_field() {},
 		add_custom_button(label, callback) { buttons.set(label, callback); },
 	};
 	const frappe = {
@@ -46,6 +48,19 @@ function openForm(doc, manager = true) {
 	refresh(frm);
 	return { buttons, requests, messages, get dialog() { return dialog; } };
 }
+
+test('the type list offers what the server accepts, less what a person never picks', () => {
+	const doctype = JSON.parse(fs.readFileSync(path.join(__dirname,
+		'../../ffl_core/doctype/ffl_disposition/ffl_disposition.json'), 'utf8'));
+	const df = {...doctype.fields.find(field => field.fieldname === 'disposition_type')};
+	const accepted = df.options.split('\n');
+	const form = openForm({name: 'new', __islocal: 1}, true, {disposition_type: {df}});
+	// FastBound's own list may name types the POS cannot save: whatever it answers, the list stands.
+	form.requests.forEach(request => request.callback?.({message: ['Sale', 'Return', 'Theft', 'Our Own Type']}));
+	assert.deepEqual(df.options.split('\n'), accepted.filter(type => type !== 'Retail Sale'));
+	assert.ok(df.options.split('\n').includes('Destroyed'));
+	assert.equal(df.options.split('\n')[0], '', 'nothing is picked for the person');
+});
 
 test('only managers can resolve an unresolved channel return', () => {
 	const wooReturn = {...returned, woo_online_order: 'WOO-1'};

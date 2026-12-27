@@ -126,6 +126,15 @@ class TestPlacementNeverRetried(unittest.TestCase):
 		self.assertNotIsInstance(ctx.exception, LipseysPlacementUnknown)
 		self.assertFalse(ctx.exception.maybe_sent)
 
+	def test_a_failed_login_placed_nothing(self):
+		for answer in (syn.Resp({"message": "down"}, status=503), syn.TIMEOUT):
+			client, session = self._place(syn.api_order(syn.order_line(syn.sku(1))))
+			session.routes["Authentication/Login"] = answer
+			with self.assertRaises(LipseysError) as ctx:
+				client.place(lip.EP_API_ORDER, ORDER)
+			self.assertNotIsInstance(ctx.exception, LipseysPlacementUnknown)
+			self.assertEqual(session.paths(), ["Authentication/Login"])
+
 	def test_a_4xx_was_refused_so_it_is_definite(self):
 		client, _ = self._place(syn.Resp({"message": "blocked"}, status=403))
 		with self.assertRaises(LipseysError) as ctx:

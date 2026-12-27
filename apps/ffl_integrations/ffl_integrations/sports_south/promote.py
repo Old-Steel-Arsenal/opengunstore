@@ -79,7 +79,7 @@ def promote_catalog_row(code: str, label: str, sku: str, opts: dict | None, *,
 		return _item_response(item_code)
 
 	from ffl_integrations.catalog_master import classify
-	filed = classify(r, code)
+	filed = classify(r, code, firearm_type=firearm_type(r))
 	is_firearm = filed.is_firearm
 	item_group = (opts.get("item_group") or filed.item_group or "").strip()
 	# Every firearm is serial-tracked, whatever the caller asked for.

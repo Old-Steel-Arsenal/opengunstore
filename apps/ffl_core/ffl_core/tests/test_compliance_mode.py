@@ -81,7 +81,7 @@ class GateMessageMatchesTheStoresWorkflow(SettingsSandbox, FrappeTestCase):
 		self.set_single(SETTINGS, "paper_4473_mode", 1)
 		msg = self._blocked_message(self._doc())
 		self.assertIn("Record Paper 4473", msg)
-		self.assertNotIn("wait for the webhook", msg,
+		self.assertNotIn("FastBound 4473", msg,
 			"a paper-book store has no webhook to wait for")
 
 	def test_electronic_mode_names_the_way_out_of_the_dead_end(self):

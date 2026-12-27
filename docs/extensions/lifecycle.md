@@ -31,7 +31,7 @@ sequenceDiagram
     participant A as Host agent (ext-agent timer)
     participant S as Site
     M->>P: zip or Git address + tag
-    P->>P: inspect_upload / inspect_git: lint report, review card, permission chips
+    P->>P: inspect_upload / inspect_git: lint report, review card, permissions
     M->>P: type the id to confirm (install_upload)
     P->>W: stage
     W->>V: lint again, move code, write manifest entry
@@ -60,7 +60,7 @@ An extension shipped in the POS image cannot be upgraded by upload. Upgrades fro
 
 ## Uninstall
 
-From the card: the manager types the id. The page refuses when any of the extension's DocTypes still holds records ("turn it off instead"). Otherwise a background job takes a database backup, runs Frappe's `remove_app` (your `before_uninstall`, then the module's DocTypes and tables are dropped), syncs the row and drops the upgrade rollback point. The code stays on the volume until an operator removes it.
+From the card: the manager types the id. The page refuses when any of the extension's DocTypes still holds records ("Turn <title> off instead."). Otherwise a background job takes a database backup, runs Frappe's `remove_app` (your `before_uninstall`, then the module's DocTypes and tables are dropped), syncs the row and drops the upgrade rollback point. The code stays on the volume until an operator removes it.
 
 Frappe's `remove_app` drops your module's DocTypes and deletes every record linked to your module through a `module` field (Custom Fields, Property Setters, Reports, Pages, Workspaces and the like created with `module` set). `before_uninstall` removes the rest: anything you added to core records without your module on it, such as roles, shortcuts on core workspaces, navbar items, or custom fields created without `module`. A minimal one:
 

@@ -22,20 +22,19 @@ Finishing a count corrects ammo and accessory quantities in one step. Any firear
 ## Start a count
 
 1. Click **New Count**. Earlier counts are listed below it, with **Continue** on an open one and **View** on a finished one.
-2. In **Warehouses**, pick the warehouses to count. Leave it empty for the whole store.
-3. In **Item groups**, pick the groups to count, for example only ammunition. Leave it empty for every group. A group includes the groups under it.
-4. Leave **Include guns held for customers** ticked to count guns held for pickup too.
-5. Click **Start Counting**.
+2. Pick the **Warehouses** and **Item groups** to count, for example only ammunition. A group includes the groups under it. Leave both empty for the whole store.
+3. Leave **Include guns held for customers** ticked to count guns held for pickup too.
+4. Click **Start Counting**.
 
 Anything outside the warehouses and groups you picked never shows as a difference.
 
 ## Scan the shop
 
-1. Click in the box that reads "Scan a firearm label or a barcode, then press Enter".
+1. Click in the box that reads "Scan a serial number or barcode".
 2. If the count covers more than one warehouse, pick the one you are standing in, next to the scan box.
-3. Scan each firearm label and each product barcode. The bar under the box says what happened, for example "Counted {serial}."
+3. Scan each firearm label and each product barcode. A message under the box says what happened, for example "Counted {serial}."
 4. For a gun whose label will not scan, open the **Firearms** tab and tick its row. **Counted by** shows "(by hand)".
-5. For a case of 50 or a damaged label, open the **Items** tab and type the number in **Type a quantity**. A typed number replaces the count; scanning still adds 1.
+5. For a case of 50 or a damaged label, open the **Items** tab and type the number in the box under **Counted**. A typed number replaces the count; scanning still adds 1. If it reads **Not saved**, click **Try again**. The count cannot be finished until it is saved.
 6. For an item with no barcode that the list does not show, pick it in "Item with no barcode or stock", type the **Qty**, and click **Add item**.
 7. To take back a mistake, click **Undo last** on the item's row, or **Undo** next to an unknown barcode.
 
@@ -55,11 +54,11 @@ The **Note** column says why a listed gun may not be on the shelf, for example "
 A **Stock Manager** or **System Manager** does this.
 
 1. Click **Finalize Count**. Scanning pauses while the window is open.
-2. Read **Firearms — reported only, nothing is changed**: guns **Missing from the shelf**, guns **Scanned but not expected**, and **Unknown barcodes**. Click **Print firearm report** for a paper copy.
-3. Check **Items to adjust**: **System**, **Counted**, **Sold/received since**, **Adjust to** and **Change**. Untick any row you do not want adjusted.
-4. Check **Never scanned**. These are left alone unless you tick them, which sets them to 0. **Set all to 0** ticks them all.
+2. Read **Firearms (report only)**: guns **Missing from the shelf**, guns **Scanned but not expected**, and **Unknown barcodes**. Click **Print firearm report** for a paper copy.
+3. Check **Items to adjust**. Untick any row you do not want adjusted. **Sold/received since** shows when something moved after it was scanned, and **Adjust to** allows for it.
+4. Check **Never scanned**. Ticking an item here sets its stock to 0, and **Set all to 0** ticks them all.
 5. Read **Cannot be adjusted here**, if it appears. Fix those items, then adjust them by hand.
-6. Click **Adjust N items and finish**, or **Finish count** when nothing is ticked.
+6. Click **Adjust 3 items and finish** (with your own number), or **Finish count** when nothing is ticked.
 
 <figure markdown>
 ![The Finalize dialog: the firearm report, then the items to adjust](../screenshots/page-inventory-count-finish.webp){ .screenshot }
@@ -69,7 +68,7 @@ A **Stock Manager** or **System Manager** does this.
 !!! warning "A missing firearm needs a person"
     The count never changes a firearm's record. A gun on **Missing from the shelf** may need an ATF theft or loss report. Find out what happened to it before you change anything in the bound book.
 
-To cancel an open count (a wrong start or an abandoned walk), a Stock Manager opens it, opens the page menu and clicks **Cancel this count**. Nothing is adjusted, and the scans are kept.
+To cancel an open count (a wrong start or an abandoned walk), a Stock Manager opens it, opens the page menu and clicks **Cancel this count**. Nothing is adjusted, and the count cannot be reopened.
 
 ## What happens next
 
@@ -84,8 +83,8 @@ For a one-off fix to a single item, use **Adjust Quantity** instead. See [Fix a 
 | You see | Fix |
 |---|---|
 | "{code} is not a serial number or barcode the system knows…" | Ask a manager to add the barcode to the item, or click **Undo** next to it. |
-| "{item} cannot be counted here: it is tracked by serial number…" | Scan the gun's own label, not the box barcode. |
-| "{n} register sales from {date} are not closed yet…" | Close the register, or wait for the nightly close at 11 PM, then finalize. Or untick those items. |
+| "{item} cannot be counted here: it has serial numbers…" | Scan the gun's own label, not the box barcode. |
+| "The register is not closed for {items}…" | Close the register, or wait for the nightly close at 11 PM, then finalize. Or untick those items. |
 | "{name} added that, so only they or a Stock Manager can remove it." | Ask them or a Stock Manager. |
 | "Nothing has been counted yet. Scan something first…" | Scan first, or cancel the count. |
 

@@ -29,5 +29,5 @@ onBeforeUnmount(() => watcher?.disconnect())
 <template>
   <!-- No allow-scripts: the mail is somebody else's. Same origin only lets this page measure it. -->
   <iframe ref="frame" :title="title" :srcdoc="source" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" class="block w-full border-0" :style="{ height: height + 'px', colorScheme: prefs.theme === 'dark' && !mail.paper ? 'dark' : 'light' }" @load="loaded"></iframe>
-  <Button v-if="mail.quoted" size="sm" icon="lucide-ellipsis" class="mt-3" :aria-label="open ? 'Hide quoted text' : 'Show quoted text'" :aria-expanded="open" @click="open = !open" />
+  <Button v-if="mail.quoted" size="sm" icon="lucide-ellipsis" class="mt-3" :tooltip="open ? 'Hide quoted text' : 'Show quoted text'" :aria-expanded="open" @click="open = !open" />
 </template>

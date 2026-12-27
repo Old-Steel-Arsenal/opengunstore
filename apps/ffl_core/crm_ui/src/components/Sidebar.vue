@@ -1,6 +1,5 @@
 <script setup>
 import { useRoute } from 'vue-router'
-import { Avatar } from 'frappe-ui'
 import { boot, counts, me, openOldCrm } from '../api.js'
 
 defineEmits(['search'])
@@ -42,6 +41,6 @@ const isMac = /Mac|iP/.test(navigator.platform)
     <div class="flex-1"></div>
     <button :class="[row, 'text-left text-ink-gray-7 hover:bg-surface-gray-2']" @click="openOldCrm(route)"><span class="lucide-undo-2 size-4"></span>Old CRM</button>
     <router-link to="/settings" active-class="bg-surface-base shadow-sm" :class="[row, 'text-ink-gray-7 hover:bg-surface-gray-2']"><span class="lucide-settings size-4"></span>Settings</router-link>
-    <div :class="[row, 'mt-1']"><Avatar :label="me.name" size="sm" /><span class="truncate">{{ me.name }}</span></div>
+    <div :class="[row, 'text-ink-gray-7']"><span class="lucide-user size-4"></span><span class="truncate">{{ me.name }}</span></div>
   </nav>
 </template>

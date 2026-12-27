@@ -4,7 +4,7 @@ For anyone connecting Claude, ChatGPT or Grok to the store for the first time. I
 
 ## Get the address
 
-Ask your manager for the address, or open **Settings**, then the **MCP Settings** card, if you can see it.
+Ask your manager for the address, or open **Settings**, then **MCP Settings** under **FFL & Compliance**, if you can see it.
 
 | You want | Use this address |
 |---|---|
@@ -77,7 +77,7 @@ The second command opens your browser to sign in and approve. On a computer with
 
 The quickest way is to ask Grok in a chat:
 
-1. Start a new chat and send: "Connect to the MCP server at https://<your POS address>/connector/full/mcp" (or the read-only address).
+1. Start a new chat and send: `Connect to the MCP server at https://<your POS address>/connector/full/mcp` (or the read-only address).
 2. Grok sets up the connector and opens the POS sign-in. Sign in and approve as above.
 3. Ask it something to check, such as "List the firearms in stock."
 

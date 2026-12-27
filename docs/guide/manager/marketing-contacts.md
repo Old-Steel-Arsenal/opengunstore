@@ -6,8 +6,8 @@ A marketing contact is one email address with a status that says whether the sto
 
 ## Before you start
 
-- **Marketing contacts** is in the sidebar under **Customers** once an administrator turns marketing on in **Marketing Settings**. Until then it is hidden.
-- Everyone who sells can open the list. Only managers see the **Unsubscribe** and **Resubscribe** buttons.
+- **Contacts** is in the sidebar under **Marketing** once an administrator turns marketing on in **Marketing Settings**. Until then it is hidden.
+- Everyone who sells can open the list. Managers and people with the **Marketing User** role see **Unsubscribe**. Only managers see **Resubscribe**.
 
 ## What each status means
 
@@ -23,7 +23,7 @@ A contact only moves toward **Unsubscribed**, **Bounced** or **Complained**. A w
 
 ## Stop email for someone
 
-1. In the sidebar, open **Customers**, then **Marketing contacts**.
+1. In the sidebar, open **Marketing**, then **Contacts**.
 2. Open the person's contact.
 3. Click **Unsubscribe**.
 4. Type a reason if you want to keep one. Click **Unsubscribe** in the box, or close it to cancel.
@@ -64,7 +64,7 @@ Turn it on only if your store treats a sale as agreement to receive its email.
 
 | What you see | What to do |
 |---|---|
-| **Marketing contacts** is not in the sidebar | Ask your administrator to turn on **Enabled** in **Marketing Settings** |
-| No **Unsubscribe** button | Only managers see it. A contact that is already **Unsubscribed**, **Bounced** or **Complained** shows **Resubscribe** instead |
+| **Contacts** is not in the sidebar under **Marketing** | Ask your administrator to turn on **Enabled** in **Marketing Settings** |
+| No **Unsubscribe** button | Ask a manager. A contact that is already **Unsubscribed**, **Bounced** or **Complained** shows **Resubscribe** instead |
 | A new email address for a customer shows **Unsubscribed** | The old address had unsubscribed or complained. Resubscribe only if the customer asks |
 | A customer has no marketing line on the deal | The customer's address is not a contact yet, or two customers share it |

@@ -4,17 +4,17 @@ For the manager or whoever opens the store, every morning before the first custo
 
 ## Start on the Dashboard
 
-Signing in lands you on the [Dashboard](../start/dashboard.md). The line under its title sums up what is waiting, for example "3 forms open, 2 transfers waiting on pickup, and 1 A&D record not in the bound book yet." Three blocks are compliance:
+Signing in lands you on the [Dashboard](../start/dashboard.md). Three blocks are compliance:
 
 | Block | What it shows |
 |---|---|
-| **Open 4473s** | Checks started, gun not yet handed over. Tabs **Ready**, **Delayed**, **In progress** and **All** (the only tab with Denied and Cancelled). |
-| **Waiting on pickup** | Customers' transfer guns, oldest first. Amber after 21 days in the store. |
-| **A&D** | Today's **Acquired** and **Disposed**, and **Not logged**: records FastBound does not have 15 minutes after they were made. |
+| **Open 4473s** | Held firearm orders, gun not yet handed over. Tabs **Ready**, **Delayed**, **In progress** and **All** (the only tab with Denied and Cancelled). |
+| **Transfers waiting on pickup** | Customers' transfer guns, oldest first. Orange after 21 days in the store. |
+| **A&D** | **Acquired today** and **Disposed today**. **Not logged, will retry** and **Not logged, needs a person** count records FastBound does not have 15 minutes after they were made. |
 
 On **A&D**, click **Review N not logged**. A **Will retry** row is pushed again by the daily retry. A **Needs a person** row will not clear itself: follow [Failed pushes](../admin/fastbound.md#failed-pushes). With FastBound switched off, the block reads **FastBound off**.
 
-Check the bell too. It holds each NICS result and any record FastBound refused for good.
+Check the bell too. It holds each NICS Proceed, Delayed or Denied and any record FastBound refused for good.
 
 ## The routine
 
@@ -37,22 +37,22 @@ Every held order carrying a regulated firearm, oldest first. It is not in the si
 | Column | Meaning |
 |---|---|
 | **Invoice**, **Total** | The held order and its value. |
-| **Parked On**, **Days Pending** | When the check started, and calendar days since. |
+| **Parked On**, **Days Pending** | The day the order was first saved, and calendar days since. |
 | **Customer**, **Firearms** | Who to call, and the serials on the ticket. |
 | **4473**, **NICS** | The form and the check status. NICS is red for Denied, orange for Delayed, green for Proceed. |
-| **Brady Day 3** | The third business day. Orange once passed while still Delayed. |
+| **Brady Day 3** | The third business day after the NICS answer. Orange once passed while still Delayed. |
 | **Transfer?** | Ticked for a customer transfer-in, not a sale. |
-| **FB Pending Disp.** | A pending disposition FastBound holds on the gun. Filled only with **Check FastBound** ticked. |
+| **Pending in FastBound** | The pending disposition FastBound holds on a gun. Shown only with **Check FastBound** ticked. |
 
 Work it in three passes. Use the **NICS Status** filter to take one outcome at a time; `N/A` finds orders where no check has started.
 
-1. **Denied.** The sale cannot go ahead. A manager refunds the card or returns the cash, then deletes the draft.
+1. **Denied.** The sale cannot go ahead. A manager [voids the card charge](../manager/card-refunds.md) or returns the cash, then deletes the draft.
 2. **Delayed with an orange Brady Day 3.** Federal law lets the dealer transfer at their discretion from today. Decide, and call the customer either way. The rules are on [Form 4473 and NICS](4473.md#delayed-checks-and-the-brady-date).
 3. **4473 still Pending.** Nobody finished the form. Call the customer, or chase whoever left it open.
 
 A ticked **Transfer?** means the gun is already the customer's, so the conversation is different. To confirm that a 4473 no longer on this list was completed, look it up in [Find a 4473](4473-records.md).
 
-**Check FastBound** is a filter that asks FastBound, gun by gun, whether an abandoned 4473 left a pending disposition holding it. It is off by default because it makes one call per firearm. A gun held that way reads Available in the bound book, but its next real disposition fails.
+**Check FastBound** is a filter that asks FastBound, gun by gun, whether an abandoned 4473 left a pending disposition holding it. A gun held that way reads Available in the bound book, but its next real disposition fails.
 
 ### Clear an abandoned order
 
@@ -61,10 +61,9 @@ For a Sales Manager or System Manager, when nobody is coming back for a draft an
 1. On the report, click **Clear Abandoned Order…**. The dialog is **Clear an abandoned 4473 order**.
 2. Pick the **POS Invoice**. Only drafts are offered.
 3. Type a **Reason**.
-4. Click **Delete FastBound pending disposition & close order**.
-5. Confirm.
+4. Click **Clear order** and confirm.
 
-FastBound's pending disposition is deleted first, then the draft. If FastBound cannot be reached or refuses, nothing changes. A completed order is refused with `Only a DRAFT order can be cleared`.
+FastBound's pending disposition is deleted first, then the draft. If FastBound cannot be reached or refuses, the order stays. An order that still holds a card charge is refused until a manager [voids the charge](../manager/card-refunds.md).
 
 The draft is deleted, not cancelled, and can be restored from the recycle bin. The reason goes to the Error Log, because the order is gone. Any [4473 record](4473-records.md) for it stays.
 
@@ -96,7 +95,7 @@ The same forms appear in [Find a 4473](4473-records.md) with Source `Paper / ove
 
 1. **Does the reason make sense?** "FastBound down, form completed on the terminal" is a reason. A one-word reason is not.
 2. **Is the pattern normal?** One override in a month is an incident. Several a week from one person is a habit worth a conversation.
-3. **Did FastBound catch up?** An empty **FastBound ID** means FastBound still does not carry this disposition. In paper mode it stays empty. With FastBound running, an empty one means somebody needs to reconcile.
+3. **Does FastBound agree?** The POS never sends an asserted disposition to FastBound, so **FastBound ID** stays empty. For an override, look the gun up in FastBound and check it is disposed to the same buyer.
 
 !!! danger "This is the whole control"
     An asserted disposition satisfies the sale gate exactly like a real one. Reading this report back is what makes an override an audited exception. If nobody reads it, the override is a hole in the record.
@@ -116,8 +115,8 @@ It lists every serialized firearm, filtered by **Stock Status** (default `Active
 
 Two buttons compare the books. Both are described on [FastBound](../admin/fastbound.md#checking-the-two-books-agree).
 
-- **Check FastBound differences** lists the guns whose details differ, and in which fields.
-- **Sync Bound Book** finds guns in stock here but disposed in FastBound, and offers to take them out of stock after a preview.
+- **Check FastBound differences** lists the linked guns FastBound no longer has, shows as disposed, or holds under another serial or with other details.
+- **Sync Bound Book**, for a Stock Manager, Sales Manager or System Manager, finds guns in stock here but disposed in FastBound, and offers to take them out of stock after a preview.
 
 While you are there, look for two mismatches by eye. A gun on the rack but not on the report was never received properly. A gun on the report but not on the rack was sold or transferred without being booked out.
 
@@ -131,15 +130,15 @@ The system also pushes alerts, so nothing waits on you opening a report.
 
 | Alert | When | How often |
 |---|---|---|
-| `N FastBound record(s) stuck unsynced` | A bound-book record has a sync error, other than one marked `[NOT A&D]` | Once a day at most |
-| `N trade-in draft(s) not yet in the bound book` | A trade-in draft is older than today | Twice a day at most |
-| `Payroc: N card charge(s) no longer captured at the gateway` | A card charge was voided or reversed outside the POS | When found |
+| `N records not synced with FastBound` | A bound-book record has a sync error, other than one marked `[NOT A&D]` | Once a day at most |
+| `N trade-in drafts not yet in the bound book` | A trade-in draft is older than today | Twice a day at most |
+| `Payroc: N card charges voided or reversed outside the POS` | The daily card check found one | When found |
 
 The trade-in reminder follows the next-business-day rule in 27 CFR 478.125(e). It runs whether or not FastBound is on, because the obligation is the store's. See [Trade-ins](../counter/trade-ins.md).
 
 GunBroker sends its own daily audit emails, one per kind of problem. They are listed on [GunBroker orders](../orders/gunbroker-orders.md#daily-alerts).
 
-Some conditions raise an assigned to-do for Stock Manager, Sales Manager and System Manager instead, one per document. A serial mismatch between a 4473 and its order is also posted as a comment on the order.
+Some conditions raise a to-do instead, one per document. It goes to the **Alert Assignees** in FFL Settings, or to every Stock Manager, Sales Manager and System Manager when that is blank. A serial mismatch between a 4473 and its order is also posted as a comment on the order.
 
 !!! note
     Set **Alert Recipients** to a real, monitored address. Left blank, these alerts go to every System Manager, which is often nobody's inbox.

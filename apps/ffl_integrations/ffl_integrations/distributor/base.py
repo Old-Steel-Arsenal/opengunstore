@@ -63,6 +63,19 @@ class LaneNotSupported(PlanningError):
 	"""The order asks for a lane this house does not run (see its ``capabilities``)."""
 
 
+def _one_line_per_sku(lines: list) -> list:
+	"""``lines`` with a repeated SKU summed into its first line: the placement answer
+	and every status poll name a line by its SKU, so an order holds each SKU once."""
+	merged: dict = {}
+	for ln in lines:
+		first = merged.setdefault(ln["sku"], {**ln, "qty": 0})
+		if (first.get("item_code") or "") != (ln.get("item_code") or ""):
+			raise PlanningError(f"SKU {ln['sku']} is on two items, {first.get('item_code')} and "
+				f"{ln.get('item_code')}. Disable one of them, then order again.")
+		first["qty"] += ln["qty"]
+	return list(merged.values())
+
+
 class DistributorProvider(ABC):
 	"""One distributor integration. Concrete providers are registered as zero-arg
 	factories on the ``distributor_providers`` hook and keyed by ``code``."""
@@ -77,6 +90,9 @@ class DistributorProvider(ABC):
 	max_order_lines: int = 0
 	# Shown to staff, and named in a planning refusal.
 	display_name: str = ""
+	# Does ``place_order`` first look for an order it already sent? Without that, an order
+	# in Error is only sent again once a person has checked with the house.
+	finds_sent_orders: bool = False
 
 	@abstractmethod
 	def capabilities(self) -> set:
@@ -145,6 +161,7 @@ class DistributorProvider(ABC):
 		if not lines:
 			return []
 		ctx = ship_context or {}
+		lines = _one_line_per_sku(lines)
 		self.assert_classification(lines)
 		mode = ctx.get("mode") or lanes.DEFAULT_MODE
 		if not lanes.is_lane(mode):
@@ -184,9 +201,9 @@ class DistributorProvider(ABC):
 			legal = ln["legal_firearm"] if "legal_firearm" in ln else ln.get("ffl_required")
 			if bool(legal) != bool(ln.get("is_firearm")):
 				raise PlanningError(
-					f"SKU {ln.get('sku')!r}: {house} catalog says firearm={bool(legal)} "
-					f"but Item.is_firearm={ln.get('is_firearm')} — order held "
-					f"for manual classification review (#12).")
+					f"SKU {ln.get('sku')!r}: the {house} catalog and the Item disagree on whether this is a "
+					f"firearm (catalog: {bool(legal)}, Is Firearm on the Item: {ln.get('is_firearm')}). The "
+					"order is held. Correct the one that is wrong.")
 
 	def assert_lane_fits(self, route, lines: list) -> None:
 		"""A firearm ships to an FFL and an accessory does not, so the lane and the
@@ -197,8 +214,7 @@ class DistributorProvider(ABC):
 		"""
 		if route.mode == lanes.DIRECT and any(ln.get("is_firearm") for ln in lines):
 			raise PlanningError(
-				"A firearm cannot be drop-shipped to the buyer's address — it ships to "
-				"the transfer dealer (order it on the firearm drop-ship lane).")
+				"A firearm cannot be drop-shipped to the buyer's address. Ship it to the transfer dealer.")
 		if route.mode == lanes.DIRECT and any(
 				ln.get("ffl_required") and "legal_firearm" in ln and not ln["legal_firearm"]
 				and not ln.get(TO_STORE_ON_REFUSAL) for ln in lines):
@@ -208,11 +224,11 @@ class DistributorProvider(ABC):
 			# TO_STORE_ON_REFUSAL) tries the buyer's door first; anyone else orders it
 			# to the store.
 			raise PlanningError(
-				"This distributor ships the part only to a dealer — order it to the store.")
+				"This distributor ships the part only to a dealer. Order it to the store.")
 		if route.mode == lanes.FDS and not all(ln.get("is_firearm") for ln in lines):
 			raise PlanningError(
-				"Only firearms belong on a firearm drop-ship order — the distributor "
-				"refuses an accessory sent to a transfer dealer.")
+				"Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory "
+				"sent to a transfer dealer.")
 
 	def split_order(self, lines: list) -> list:
 		"""The carts this order becomes: a firearm and an accessory never

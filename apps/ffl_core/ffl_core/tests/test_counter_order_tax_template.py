@@ -124,5 +124,61 @@ class PaidCounterOrderKeepsItsTemplate(UntemplatedProfileFixtures):
 		self.assertAlmostEqual(flt(si.total_taxes_and_charges), 0, places=2)
 
 
+class StoreDeliveryIsTaxedHere(UntemplatedProfileFixtures):
+	"""Goods handed over in the store are taxed there, whatever Shipping address the customer
+	has on file (ERPNext fills it onto every order and invoice)."""
+
+	@classmethod
+	def setUpClass(cls) -> None:
+		super().setUpClass()
+		from ffl_core.setup import tax
+		tax.ensure()   # the 0% out-of-state template
+
+	def _buyer_with_nevada_address(self, name: str) -> str:
+		customer = self._indiv(name)
+		frappe.get_doc({
+			"doctype": "Address", "address_title": f"{name} NV", "address_type": "Shipping",
+			"address_line1": "1 Strip Blvd", "city": "Las Vegas", "state": "NV", "pincode": "89101",
+			"country": "United States", "is_shipping_address": 1,
+			"links": [{"link_doctype": "Customer", "link_name": customer}],
+		}).insert(ignore_permissions=True)
+		return customer
+
+	def _order(self, customer: str, **over):
+		out = manual_order.create_order({
+			"buyer_type": "individual", "customer": customer, "pos_profile": self.pos_profile,
+			"dispose_now": 0, "payment_received": 0, "tax_exempt": 0,
+			"items": [{"item_code": "BO-ACC", "qty": 1, "rate": 100}], **over})
+		si = frappe.get_doc("Sales Invoice", out["sales_invoice"])
+		return si, frappe.get_doc("Sales Order", out["sales_order"])
+
+	def _assert_taxed_in_store(self, si, so) -> None:
+		for doc in (so, si):
+			self.assertEqual(doc.taxes_and_charges, self.default_template, doc.doctype)
+			self.assertAlmostEqual(flt(doc.total_taxes_and_charges), 8.25, places=2, msg=doc.doctype)
+			self.assertFalse(doc.shipping_address_name, doc.doctype)
+
+	def test_a_pickup_is_taxed_when_the_customer_has_an_out_of_state_address(self):
+		si, so = self._order(self._buyer_with_nevada_address("TXTMPL NV Pickup"), pickup_in_store=1,
+			payment_received=1, mode_of_payment="Cash", paid_amount=108.25)
+		self._assert_taxed_in_store(si, so)
+		self.assertAlmostEqual(flt(si.grand_total), 108.25, places=2)
+		self.assertAlmostEqual(flt(si.change_amount), 0, places=2)
+		self.assertAlmostEqual(flt(si.outstanding_amount), 0, places=2)
+
+	def test_an_order_with_no_address_is_taxed_the_same(self):
+		si, so = self._order(self._buyer_with_nevada_address("TXTMPL NV No Address"))
+		self._assert_taxed_in_store(si, so)
+
+	def test_an_order_shipped_out_of_state_stays_untaxed(self):
+		si, so = self._order(self._buyer_with_nevada_address("TXTMPL NV Shipped"),
+			recipient_name="NV Buyer", ship_to={"address_line1": "2 Strip Blvd", "city": "Las Vegas",
+				"state": "NV", "pincode": "89101"})
+		for doc in (so, si):
+			self.assertIn("Out of State Sales", doc.taxes_and_charges)
+			self.assertAlmostEqual(flt(doc.total_taxes_and_charges), 0, places=2)
+			self.assertTrue(doc.shipping_address_name)
+
+
 if __name__ == "__main__":
 	unittest.main()

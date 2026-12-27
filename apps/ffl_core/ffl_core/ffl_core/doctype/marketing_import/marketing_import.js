@@ -11,7 +11,7 @@
 		'Yes, on another list': 'another list',
 	};
 	var SHOWN = 20;   // preview rows on the page; the download has them all
-	var CHUNK = 500;  // addresses per status read
+	var CHUNK = 500;  // rows per call, when their statuses are read and when they are imported
 	var esc = function (value) { return frappe.utils.escape_html(String(value == null ? '' : value)); };
 
 	// ── reading the file ────────────────────────────────────────────────────────────────────────────────
@@ -65,8 +65,9 @@
 		var chunks = [];
 		for (var i = 0; i < emails.length; i += CHUNK) chunks.push(emails.slice(i, i + CHUNK));
 		return Promise.all(chunks.map(function (chunk) {
-			return frappe.db.get_list('Marketing Contact', {
-				filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
+			// A POST: frappe.db.get_list puts the addresses in the URL, which the server refuses past about 100.
+			return frappe.xcall('frappe.desk.reportview.get_list', {
+				doctype: 'Marketing Contact', filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
 			});
 		})).then(function (parts) {
 			var out = {};
@@ -94,17 +95,17 @@
 			if (!email || invalid[row.email]) {
 				now = __('Invalid email'); colour = 'red'; after = __('Not imported');
 			} else if (seen[email]) {
-				now = __('Listed twice'); colour = 'gray'; after = __('Not imported');
+				now = __('Listed twice'); after = __('Not imported');
 			} else {
 				var status = current[email];
 				if (!status) {
-					now = __('New'); colour = 'green'; after = agreed ? __('Subscribed') : __('Not Subscribed');
+					now = __('New'); after = agreed ? __('Subscribed') : __('Not Subscribed');
 				} else if (status === 'Unsubscribed') {
 					now = __(status); colour = 'orange'; after = __('Stays unsubscribed');
 				} else if (status === 'Bounced' || status === 'Complained') {
 					now = __(status); colour = 'red'; after = status === 'Bounced' ? __('Stays bounced') : __('Stays complained');
 				} else {
-					now = __('On list'); colour = 'gray';
+					now = __('On list');
 					after = status === 'Not Subscribed' && agreed ? __('Subscribed') : (tagging ? __('Tags added') : __('No change'));
 				}
 			}
@@ -143,8 +144,8 @@
 		var r = p.report;
 		var notImported = p.rows.length - r.created - r.existing - r.kept_suppressed;
 		var lines = p.lines.slice(0, SHOWN).map(function (l) {
-			return '<tr><td>' + esc(l.email) + '</td><td>' + esc(l.name) + '</td><td><span class="indicator-pill '
-				+ l.colour + '">' + esc(l.now) + '</span></td><td>' + esc(l.after) + '</td></tr>';
+			return '<tr><td>' + esc(l.email) + '</td><td>' + esc(l.name) + '</td><td>'
+				+ (l.colour ? frappe.ui.badge.html({ label: l.now, theme: l.colour }) : esc(l.now)) + '</td><td>' + esc(l.after) + '</td></tr>';
 		}).join('');
 		area(frm).html(
 			'<div class="mkt-tiles">' + tile(r.created, __('New')) + tile(r.existing, __('Already on list'))
@@ -197,25 +198,45 @@
 			draw(frm);
 		}, function (error) {
 			frappe.dom.unfreeze();
-			if (error && error.message) frappe.msgprint(esc(error.message));
+			if (!error) frappe.msgprint(__('The list was not checked. Click Preview again.'));
+			else if (error.message) frappe.msgprint(esc(error.message));
 		});
 	}
 
+	// CHUNK rows a call, one after another: a call has to end before the web server's timeout.
 	function run(frm) {
 		var p = frm.mkt_preview;
-		frappe.call({ method: IMPORT, args: args(frm, p.rows, false), freeze: true, freeze_message: __('Importing...') })
-			.then(function (r) {
-				var done = (r.message.created || 0) + (r.message.existing || 0);
-				frm.mkt_preview = null;
-				// The list has done its work: it is not kept on the form.
-				return frappe.call({ method: 'ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file' })
-					.then(function () { return done; }, function () { return done; });
-			}).then(function (done) {
-				if (done === undefined) return;
+		var seen = {};
+		var rows = p.rows.filter(function (row) {   // an address in two parts would count twice
+			var email = normal(row.email);
+			if (email && seen[email]) return false;
+			seen[email] = true;
+			return true;
+		});
+		var done = 0;
+		var next = function (from) {
+			if (from >= rows.length) return null;
+			return frappe.call({ method: IMPORT, args: args(frm, rows.slice(from, from + CHUNK), false) }).then(function (r) {
+				done += (r.message.created || 0) + (r.message.existing || 0);
+				return next(from + CHUNK);
+			});
+		};
+		frappe.dom.freeze(__('Importing...'));
+		next(0).then(function () {
+			frappe.dom.unfreeze();
+			frm.mkt_preview = null;
+			// The list has done its work: it is not kept on the form.
+			var leave = function () {
 				frappe.set_route('List', 'Marketing Contact').then(function () {
 					frappe.show_alert({ message: __('{0} imported', [format_number(done, null, 0)]), indicator: 'green' });
 				});
-			});
+			};
+			frappe.call({ method: 'ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file' }).then(leave, leave);
+		}, function () {
+			frappe.dom.unfreeze();
+			frappe.msgprint(__('{0} of {1} imported. Import again to add the rest.',
+				[format_number(done, null, 0), format_number(p.report.created + p.report.existing, null, 0)]));
+		});
 	}
 
 	function draw(frm) {
@@ -226,7 +247,7 @@
 		var current = p && p.asked === [frm.doc.csv_file, frm.doc.agreed, frm.doc.tags].join('\n');
 		var ready = current ? p.report.created + p.report.existing : 0;
 		if (ready) {
-			frm.add_custom_button(__('Import {0} contacts', [format_number(ready, null, 0)]), function () { run(frm); }, null, 'primary');
+			frm.add_custom_button(__('Import {0}', [ffl.count(format_number(ready, null, 0), 'contact', 'contacts')]), function () { run(frm); }, null, 'primary');
 		} else if (!current) {
 			frm.add_custom_button(__('Preview'), function () { preview(frm); }, null, 'primary');
 		}
@@ -236,12 +257,12 @@
 		if (document.getElementById('mkt-import-style')) return;
 		$('<style id="mkt-import-style">'
 			+ 'body[data-route^="Form/Marketing Import"] .frappe-control[data-fieldname="result"]{container-type:inline-size}'
-			+ '.mkt-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:4px 0 16px}'
+			+ '.mkt-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 16px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)}'
 			+ '@container (max-width:560px){.mkt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}'
-			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
+			+ '.mkt-tile{padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
-			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td{overflow-wrap:anywhere}.mkt-import-table td .indicator-pill{white-space:nowrap}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
+			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td:first-child{overflow-wrap:anywhere}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
 			+ '.mkt-import-foot{margin-bottom:16px}'
 			+ '</style>').appendTo(document.head);
 	}

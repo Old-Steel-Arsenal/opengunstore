@@ -77,6 +77,12 @@ def send_sale_receipt(doc, method=None) -> None:
 	_enqueue(doc.doctype, doc.name)
 
 
+def receipt_queued(doc) -> bool:
+	"""Did submitting this Sales Invoice queue its receipt? One that owed then is marked DUE and waits."""
+	return bool(_customer_email(doc)) and not frappe.flags.get("ffl_suppress_sale_receipt") \
+		and not frappe.db.get_value("Sales Invoice", doc.name, DUE)
+
+
 def _enqueue(doctype: str, name: str) -> None:
 	frappe.enqueue(
 		"ffl_core.receipts.send_sale_receipt_task",

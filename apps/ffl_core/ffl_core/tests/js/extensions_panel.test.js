@@ -62,8 +62,8 @@ test('restart banner: coming (install / upgrade), upgrading after the restart, s
 // The backup lives outside private/backups and every message names it as "Backup: <absolute path>",
 // followed only by a space or the end; the texts below are the backend's
 const BACKUP = '/home/frappe/frappe-bench/sites/.ext-backups/pos.example.com/ext_hello/20260913-101500-database.sql.gz';
-const HINT = `Backup: ${BACKUP} — docs/self-hosting.md#roll-back-an-upgrade.`;
-const NO_BACKUP = "No database backup was recorded — docs/self-hosting.md#roll-back-an-upgrade.";
+const HINT = `Backup: ${BACKUP} (see docs/self-hosting.md#roll-back-an-upgrade).`;
+const NO_BACKUP = "No database backup was recorded (see docs/self-hosting.md#roll-back-an-upgrade).";
 
 test('backup path (K3): "Backup: <absolute path>" in every message shape; anything else stays in the reason', () => {
 	assert.deepStrictEqual(
@@ -114,7 +114,8 @@ test('staging watch: an install settles when the row appears, an upgrade when it
 
 // --- Paused, Failed notes, quiet polls ---------------------------------------------------------------------------
 // A stub desk for the page class: escape_html as frappe's, __ formats {n}.
-globalThis.frappe = { utils: { escape_html: (t) => (t == null ? '' : String(t).replace(/[&<>"'`=]/g, (c) => `&#${c.charCodeAt(0)};`)) } };
+const badge = { html: ({ label }) => `<span class="es-badge">${label}</span>` };
+globalThis.frappe = { ui: { badge }, utils: { escape_html: (t) => (t == null ? '' : String(t).replace(/[&<>"'`=]/g, (c) => `&#${c.charCodeAt(0)};`)) } };
 globalThis.__ = (text, args) => String(text).replace(/\{(\d+)\}/g, (m, i) => (args || [])[i]);
 const page = (props) => Object.assign(Object.create(gunstore.ExtensionsPage.prototype), { seenRequests: {} }, props);
 
@@ -129,7 +130,7 @@ test('Paused = installed, not compatible and still switched on; the status bar c
 		$root: { find: () => ({ html: (h) => { html = h; }, on() {} }) },
 	});
 	p.renderStatus();
-	assert.match(html, /1 paused — not compatible with this core/);
+	assert.match(html, /1 paused: not compatible with this POS version/);
 	assert.strictEqual(p.paused(row({ compatible: 0, enabled: 0 })), false);
 });
 
@@ -149,7 +150,7 @@ test('Failed note: "nothing was changed" only when no backup was taken and it wa
 	assert.match(install, /Nothing on this POS was changed\./);
 	assert.doesNotMatch(install, /xt-backup/);
 
-	const double = note(`Upgrade failed: ${'x'.repeat(250)} … ERROR: bad bundle. Putting the previous version back failed too — see Error Log. ${HINT}`);
+	const double = note(`Upgrade failed: ${'x'.repeat(250)} … ERROR: bad bundle. Putting the previous version back failed too. See the Error Log. ${HINT}`);
 	assert.doesNotMatch(double, /Nothing on this POS was changed/);
 	assert.match(double, /Putting the previous version back failed too/);                  // the key sentence is not cut at 160
 	assert.match(double, /give this path to your developer to roll back/);
@@ -317,7 +318,7 @@ test('an upload over an upgrade that did not finish: Cannot upgrade, the reason 
 		upgrade: { permissions_added: [], permissions_removed: [], release_notes: '', ...upgrade },
 	});
 	p.renderReview(report({ from: '0.2.0', to: '0.3.0', allowed: false, reason }));
-	assert.match(html, /<span class="xt-pill bad">Cannot upgrade<\/span>/);
+	assert.match(html, /<span class="es-badge">Cannot upgrade<\/span>/);
 	assert.ok(html.includes(`This package cannot replace the version on this server: ${frappe.utils.escape_html(reason)}`), html);
 	assert.match(html, /Ask your developer to roll it back \(docs\/self-hosting\.md#roll-back-an-upgrade\)/);
 	assert.match(html, /id="xt-confirm-id" class="form-control" autocomplete="off" disabled>/);
@@ -332,7 +333,7 @@ test('an upload over an upgrade that did not finish: Cannot upgrade, the reason 
 	p.renderReview(report({ from: '0.1.0', to: '0.2.0', allowed: true, reason: '' }));
 	assert.match(html, /What happens<\/span><span class="v">A database backup is taken, version 0\.2\.0 replaces 0\.1\.0 on the server/);
 	let opts;
-	globalThis.frappe.ui = { Dialog: class { constructor(o) { opts = o; this.$wrapper = { addClass() {} }; } show() {} } };
+	globalThis.frappe.ui = { badge, Dialog: class { constructor(o) { opts = o; this.$wrapper = { addClass() {} }; } show() {} } };
 	p.confirmUpgrade({ title: 'Hello', app_id: 'ext_hello', upgrade: { from: '0.1.0', to: '0.2.0', allowed: true } }, 'ext_hello');
 	assert.match(opts.fields[0].options, /First<\/span><span class="v">A database backup is taken automatically\.<\/span>/);
 	assert.strictEqual(opts.primary_action_label, 'Back up and upgrade');
@@ -360,7 +361,7 @@ test('a row the store could not finish shows one state, "Did not finish" — no 
 test('≤768px: the turn-off and uninstall dialogs get 44px footer buttons (xt-dialog), the card and status-bar text links a 44px tap height', async (t) => {
 	t.mock.timers.enable({ apis: ['setInterval'] });
 	const dialogs = [];
-	globalThis.frappe.ui = { Dialog: class {
+	globalThis.frappe.ui = { badge, Dialog: class {
 		constructor(o) { this.o = o; this.classes = []; dialogs.push(this); this.$wrapper = { addClass: (c) => { this.classes.push(c); return this.$wrapper; }, on() {} }; }
 		show() {} get_value() { return ''; }
 		get_primary_btn() { const b = { addClass: () => b, removeClass: () => b, prop: () => b }; return b; }
@@ -382,13 +383,12 @@ test('≤768px: the turn-off and uninstall dialogs get 44px footer buttons (xt-d
 	assert.match(mobile, /(^|[\s,])\.xt-link[^{]*\{[^}]*min-height:44px/);
 });
 
-test('an Off card (and a locked one) fades only its decorative icon: opacity on text drops the light theme under 4.5:1 (#525252 at .68 on white ≈ 3.5:1)', () => {
+test('an Off card (and a locked one) fades nothing: opacity on text drops the light theme under 4.5:1 (#525252 at .68 on white ≈ 3.5:1)', () => {
 	const css = gunstore.ExtensionsPage.css();
 	const faded = [...css.matchAll(/([^{}]+)\{([^{}]*\bopacity\s*:[^{}]*)\}/g)]
 		.flatMap(([, selectors]) => selectors.split(/,(?![^(]*\))/).map((s) => s.trim()))
 		.filter((s) => /\.(off|incompatible)\b/.test(s) && !/\.xt-(pill|switch)/.test(s));
-	assert.ok(faded.length, 'an Off card still looks dimmer');
-	for (const s of faded) assert.match(s, /\s\.xt-icon$/, `${s}: fades text`);
+	assert.deepStrictEqual(faded, []);
 });
 
 // --- Failed upgrade after a migrate --------------------------------------------------------------------
@@ -402,7 +402,7 @@ test("the 30-minute sweep's Failed upgrade card: a migrate that got through is f
 	assert.ok(finish.includes(`data-path="${BACKUP}"`), 'the backup row stays: finishing by hand can fail and send the developer to the rollback');
 	for (const [migrate, text] of [['not_started', 'The database was not updated.'], ['started', 'The database update may be half done.']]) {
 		const back = note(swept(text, 'roll it back'));
-		assert.match(back, /Ask your developer to roll it back\. A backup was taken before it started — give this path to your developer to roll back/, migrate);
+		assert.match(back, /Ask your developer to roll it back\. A backup was taken before it started: give this path to your developer to roll back/, migrate);
 		assert.ok(back.includes(`data-path="${BACKUP}"`), migrate);
 	}
 });
@@ -426,7 +426,7 @@ test("the agent's give-up after a migrate that got through says finish it, not r
 	const outcome = agent.match(/outcome="(succeeded[^"]*)"/)[1];              // the words ext-agent.sh writes into the done file
 	const note = (reason) => page().stuckNote({ reason, backup: BACKUP, upgrade: true });
 	const finish = note(`finish_upgrade failed (bench execute exit 1; migrate ${outcome}): ImportError`);
-	assert.match(finish, /The database was updated — ask your developer to finish it/);
+	assert.match(finish, /The database was updated\. Ask your developer to finish it/);
 	assert.doesNotMatch(finish, /give this path to your developer to roll back|Ask your developer to roll it back/);
 	assert.ok(finish.includes(`data-path="${BACKUP}"`), 'the backup row stays');
 	assert.match(note('finish_upgrade failed (bench execute exit 1; migrate failed): boom'), /give this path to your developer to roll back/);

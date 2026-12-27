@@ -32,7 +32,7 @@ function ffl_try_mail_route(frm) {
 				.filter((r) => r.user)
 				.map((r) => ({ user: r.user, handles: r.handles || "" }));
 			const box = d.fields_dict.result.$wrapper;
-			box.html(`<p class="text-muted">${__("Asking…")}</p>`);
+			box.html(`<p class="text-muted">${__("Asking the AI…")}</p>`);
 			frappe
 				.call({
 					method: "ffl_core.api.crm.try_mail_route",
@@ -51,9 +51,9 @@ function ffl_route_result(out) {
 	if (out.user) {
 		lines.push(`<p><b>${e(out.user_name || out.user)}</b></p>`);
 	} else if (!out.answered) {
-		lines.push(`<p>${__("No answer from the AI: {0}", [`<b>${e(out.unclaimed_name || __("nobody"))}</b>`])}</p>`);
+		lines.push(`<p>${__("The AI did not answer. The mail would go to {0}.", [`<b>${e(out.unclaimed_name || __("nobody"))}</b>`])}</p>`);
 	} else {
-		lines.push(`<p>${__("No one fits: {0}", [`<b>${e(out.unclaimed_name || __("nobody"))}</b>`])}</p>`);
+		lines.push(`<p>${__("No one fits. The mail would go to {0}.", [`<b>${e(out.unclaimed_name || __("nobody"))}</b>`])}</p>`);
 	}
 	if (out.reason) lines.push(`<p>${e(out.reason)}</p>`);
 	return lines.join("");
