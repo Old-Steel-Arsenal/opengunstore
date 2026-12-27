@@ -10,12 +10,18 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_integrations import catalog_master as cm
 from ffl_integrations import data_service as ds
 from ffl_integrations.distributor import api, hub, local_catalog, remote_catalog
 from ffl_integrations.tests import catalog_stub, local_catalog_stub
 from ffl_integrations.tests.local_catalog_stub import IS_LOCAL, PROVIDER, FakeLocalCatalog
 from ffl_integrations.tests.test_data_service_off import _Case
+
+
+def _registered(paths: list):
+	"""*paths* are what the installed extensions registered."""
+	return answer_only("frappe.get_hooks", doctype_is(local_catalog.HOOK), return_value=paths)
 
 
 class TestWithAndWithoutTheExtension(_Case):
@@ -64,26 +70,16 @@ class TestWithAndWithoutTheExtension(_Case):
 			self.assertEqual((local_catalog.feed_checks("rsr"), local_catalog.lane_health("rsr")), ([], None))
 
 	def test_the_provider_is_the_first_extension_that_answers(self):
-		real = frappe.get_hooks
-
-		def hooks(hook=None, *a, **kw):
-			return ["x.off", "x.on"] if hook == local_catalog.HOOK else real(hook, *a, **kw)
-
 		on = FakeLocalCatalog()
-		with patch.object(frappe, "get_hooks", side_effect=hooks), \
+		with _registered(["x.off", "x.on"]), \
 				patch.object(frappe, "get_attr", side_effect={"x.off": lambda: None, "x.on": lambda: on}.get):
 			self.assertIs(local_catalog.provider(), on)
 
 	def test_one_that_fails_to_load_reads_as_missing_and_is_logged_once(self):
-		real = frappe.get_hooks
 		key = f"{local_catalog.HOOK}_failed"
 		frappe.cache().delete_value(key)
 		self.addCleanup(frappe.cache().delete_value, key)
-
-		def hooks(hook=None, *a, **kw):
-			return ["no_such_app.provider"] if hook == local_catalog.HOOK else real(hook, *a, **kw)
-
-		with patch.object(frappe, "get_hooks", side_effect=hooks), patch(IS_LOCAL, return_value=True), \
+		with _registered(["no_such_app.provider"]), patch(IS_LOCAL, return_value=True), \
 				patch("ffl_integrations.notifications.safe_log_error") as log:
 			ds.clear_capabilities()
 			self.assertEqual(ds.capabilities()["catalog"], ds.OFF)
@@ -253,13 +249,8 @@ class TestSourceSwitch(FrappeTestCase):
 			data_service_settings as dss,
 		)
 
-		real = frappe.get_hooks
-
-		def get_hooks(hook=None, *a, **kw):
-			out = real(hook, *a, **kw)
-			return [*out, *extra] if hook == dss.CHANGE_CURSOR_HOOK else out
-
-		return patch.object(frappe, "get_hooks", side_effect=get_hooks)
+		return answer_only("frappe.get_hooks", doctype_is(dss.CHANGE_CURSOR_HOOK),
+			return_value=[*frappe.get_hooks(dss.CHANGE_CURSOR_HOOK), *extra])
 
 	def test_only_registered_cursor_fields_count(self):
 		"""A field merely named like a cursor on some other Single does not block;
