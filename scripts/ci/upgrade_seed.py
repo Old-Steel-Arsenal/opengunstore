@@ -1,11 +1,11 @@
-"""Fill the old site of an upgrade run with the documents the old release's tests leave behind.
+"""Fill the old site of an upgrade run with the documents the old release's tests write.
 
     python3 upgrade_seed.py --bench frappe-bench --site ci.localhost
 
-Most tests roll everything back. Only a module that commits can leave documents, so only those run here
-(upgrade_seed_modules.txt; a full run prints the current list, "modules commit writes"), on the old
-release's code. Their failures are warnings: they are here for their data. A document type of
-MUST_HAVE without a row afterwards is an error: the migrate would meet an empty table and prove nothing.
+Most tests roll everything back. The modules of upgrade_seed_modules.txt run here, on the old release's
+code: they commit, so they leave their documents, and the test classes of KEEP are made to. Their failures
+are warnings: they are here for their data. A document type of MUST_HAVE without a row afterwards is an
+error: the migrate would meet an empty table and prove nothing.
 """
 import argparse
 import subprocess
@@ -20,6 +20,9 @@ import parallel_tests as pt  # noqa: E402
 LIST = HERE / "upgrade_seed_modules.txt"
 MUST_HAVE = ("Sales Order", "Sales Invoice", "Delivery Note", "Payment Entry", "GL Entry", "Stock Entry", "Stock Ledger Entry",
 	"Serial No", "Serial and Batch Bundle", "POS Closing Entry", "Cash Drawer Close", "Form 4473 Log", "FFL Disposition")
+# Test classes whose writes are kept. Small ones with random names only: the new release's whole suite, the class
+# itself included, runs on this site next, and can trip over every document left there.
+KEEP = ("ffl_woo_sync.tests.test_storage_web.RevenueDeliveryTakesFromLocation",)
 
 
 def listed(text):
@@ -61,7 +64,7 @@ def main():
 	before, result = rows(args, database), bench / "logs" / "upgrade-seed.json"
 	result.unlink(missing_ok=True)
 	subprocess.run([str(bench / "env" / "bin" / "python"), str(HERE / "parallel_worker.py"), "--site", args.site,
-		"--modules", ",".join(modules), "--result", str(result)], cwd=bench / "sites", check=False)
+		"--modules", ",".join(modules), "--result", str(result), "--keep", ",".join(KEEP)], cwd=bench / "sites", check=False)
 	done = pt.read_json(result, {"crash": "the worker left no result"})
 	after = rows(args, database)
 
@@ -74,7 +77,7 @@ def main():
 	print("  " + ", ".join(f"{t[3:]} {n}" for t, n in sorted(added.items(), key=lambda kv: (-kv[1], kv[0]))))
 	empty = missing(before, after, MUST_HAVE)
 	if empty:
-		print(f"::error::the seeding left no {', '.join(empty)}: refresh {LIST.name} from the modules a full run says commit writes")
+		print(f"::error::the seeding left no {', '.join(empty)}: a module of {LIST.name} no longer commits it; add a test class that writes it to KEEP")
 	return 1 if empty or done.get("crash") else 0
 
 

@@ -70,16 +70,36 @@ def modules_of(test, modules, class_sources):
 	return {found[0]} if found else {"?"}
 
 
+def keep_writes(classes):
+	"""For these test classes ("pkg.module.Class"), commit where Frappe's test case rolls a class back. Swapped in
+	place, not run before it: cleanups run last in, first out, so what restores settings has run and is kept too."""
+	add = unittest.TestCase.addClassCleanup.__func__
+
+	def commit():
+		import frappe
+		frappe.db.commit()
+
+	def keeping_add(cls, function, /, *args, **kwargs):
+		if unittest.util.strclass(cls) in classes and getattr(function, "__name__", "") == "_rollback_db":
+			function = commit
+		add(cls, function, *args, **kwargs)
+
+	unittest.TestCase.addClassCleanup = classmethod(keeping_add)
+
+
 def main():
 	parser = argparse.ArgumentParser()
 	parser.add_argument("--site", required=True)
 	parser.add_argument("--modules", required=True, help="comma-separated dotted module names")
 	parser.add_argument("--result", required=True)
+	parser.add_argument("--keep", default="", help="comma-separated test classes (pkg.module.Class) whose writes are committed, not rolled back")
 	args = parser.parse_args()
 	modules = [m for m in args.modules.split(",") if m]
 
 	class_sources = defaultdict(set)
 	tag_loads(class_sources)
+	if args.keep:
+		keep_writes(set(args.keep.split(",")))
 
 	import frappe
 	from frappe.commands import testing
