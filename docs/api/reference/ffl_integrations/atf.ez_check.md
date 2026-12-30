@@ -23,7 +23,7 @@ button on the ATF FFL Record list view to seed a new row in one click.
 
 **Raises:** ValidationError: The number is missing, malformed, or the provider returns NotFound.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:165`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:166`</sub>
 
 ## `re_verify_all`
 
@@ -48,4 +48,4 @@ runs at once.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:98`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/atf/ez_check.py:99`</sub>

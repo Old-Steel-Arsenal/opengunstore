@@ -25606,7 +25606,7 @@
           "ffl_integrations"
         ],
         "summary": "Live-verify an FFL number via the configured EZ Check provider and",
-        "description": "upsert the result into ATF FFL Record. Used by the \"+ Lookup by FFL #\"\nbutton on the ATF FFL Record list view to seed a new row in one click.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:165`",
+        "description": "upsert the result into ATF FFL Record. Used by the \"+ Lookup by FFL #\"\nbutton on the ATF FFL Record list view to seed a new row in one click.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:166`",
         "operationId": "ffl_integrations.atf.ez_check.lookup_and_create",
         "responses": {
           "200": {
@@ -25654,7 +25654,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-run live EZ Check for every ATF FFL Record.",
-        "description": "Useful after the scraper / cache schema changes (e.g. License Type\nderivation, address column persistence) so existing rows are filled in\nwithout manual clicks. Skips gracefully when a row no longer exists\nupstream.\n\nOne live lookup per record outlasts a web request, so a call over the web\nqueues the run, one at a time. When it ends, whoever started it gets a\nnotification with the counts and each record that got no answer; a record's\nlive_verified_at is when it was last answered. Called from bench or code it\nruns at once.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:98`",
+        "description": "Useful after the scraper / cache schema changes (e.g. License Type\nderivation, address column persistence) so existing rows are filled in\nwithout manual clicks. Skips gracefully when a row no longer exists\nupstream.\n\nOne live lookup per record outlasts a web request, so a call over the web\nqueues the run, one at a time. When it ends, whoever started it gets a\nnotification with the counts and each record that got no answer; a record's\nlive_verified_at is when it was last answered. Called from bench or code it\nruns at once.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:99`",
         "operationId": "ffl_integrations.atf.ez_check.re_verify_all",
         "responses": {
           "200": {

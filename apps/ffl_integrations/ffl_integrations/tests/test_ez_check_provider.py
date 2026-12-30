@@ -379,8 +379,11 @@ class CacheLayer(FrappeTestCase):
 		frappe.db.set_value("ATF FFL Record", number,
 			{"street": "123 Main St", "city": "Anytown", "state": "TX", "zip": "75001"})
 		self.assertEqual(check(line), ("123 Main St", "Anytown", "TX", "75001"))
-		moved = "9 OAK RD, ANYTOWN, TX 75001"
-		self.assertEqual(check(moved), (moved, "", "", ""), "never the old premises")
+		for moved in ("9 OAK RD, ANYTOWN, TX 75001", "1123 MAIN ST, ANYTOWN, TX 75001",
+				"123 MAIN ST, STE 9, ANYTOWN, TX 75001"):
+			frappe.db.set_value("ATF FFL Record", number,
+				{"street": "123 Main St", "city": "Anytown", "state": "TX", "zip": "75001"})
+			self.assertEqual(check(moved), (moved, "", "", ""), "never the old premises")
 		self.assertEqual(check("9 OAK RD ANYTOWN TX - 75001"), ("9 OAK RD", "ANYTOWN", "TX", "75001"))
 
 	def test_lookup_and_create_returns_summary_dict(self):

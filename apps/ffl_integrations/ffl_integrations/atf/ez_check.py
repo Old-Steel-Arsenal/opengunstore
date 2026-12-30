@@ -1,6 +1,7 @@
 """Pluggable ATF EZ Check provider with TTL-based caching to ATF FFL Record."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Protocol
@@ -347,10 +348,13 @@ def _upsert_cache(result: EZCheckResult) -> None:
 
 
 def _same_address(on_file: dict, line: str) -> bool:
-	"""A person split the ATF's address line by hand where the parser could not, and the line has not changed:
-	every part they filled in is still in it. A dealer that moved fails this and takes the new line."""
-	parts = [(on_file.get(f) or "").strip().upper() for f in ("street", "city", "zip")]
-	return bool(on_file.get("state")) and all(p and p in line.upper() for p in parts)
+	"""The parts on file, put back together, are the ATF's line word for word: a person split by hand what the
+	parser could not, and the dealer has not moved. Anything else takes the new line, never the old premises."""
+	def words(text: str) -> list[str]:
+		return re.findall(r"\w+", text.upper())
+
+	return bool(on_file.get("state")) and words(line) == words(
+		" ".join(on_file.get(f) or "" for f in ("street", "street2", "city", "state", "zip")))
 
 
 class _ManualOnlyProvider:
