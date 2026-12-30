@@ -138,6 +138,29 @@ class TestLists(CRMAppCase):
 		_mail(DEAL, deal.name, received=False)
 		self.assertFalse(self.is_unread(deal))
 
+	def test_every_deal_of_a_lead_is_unread_for_its_mail(self):
+		lead = _new_lead(BUYER, "Pat Buyer")
+		one, two = self.deal(lead=lead), self.deal(lead=lead)
+		self.unread_since(hours=-1)
+		_mail(LEAD, lead)
+		self.assertTrue(self.is_unread(one) and self.is_unread(two))
+		self.open(one)
+		self.assertFalse(self.is_unread(one))
+		self.assertTrue(self.is_unread(two))
+
+	def test_two_read_rows_of_merged_users_count_as_the_furthest(self):
+		deal = self.deal()
+		self.unread_since(hours=-1)
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		row = frappe.get_doc(unread.READ, {"deal": deal.name})
+		frappe.get_doc({"doctype": unread.READ, "user": row.user, "deal": deal.name, "read_to": add_to_date(row.read_to, hours=-1)}
+			).insert(set_name="merged-away")
+		self.assertFalse(self.is_unread(deal))
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		self.assertFalse(self.is_unread(deal))
+
 	def test_mail_from_before_it_shipped_or_before_the_account_is_read(self):
 		deal = self.deal()
 		_mail(DEAL, deal.name)

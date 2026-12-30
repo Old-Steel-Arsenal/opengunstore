@@ -32,25 +32,27 @@ def newest(rows: list) -> dict[str, str]:
 	if not since or not rows:
 		return {}
 	floor = max(get_datetime(since), get_datetime(frappe.db.get_value("User", user, "creation")))
-	of = {(DEAL, r.name): r.name for r in rows} | {(LEAD, r.lead): r.name for r in rows if r.lead}
+	of: dict[tuple, list] = {(DEAL, r.name): [r.name] for r in rows}
+	for r in rows:   # a lead can have become more than one deal
+		if r.lead:
+			of.setdefault((LEAD, r.lead), []).append(r.name)
 	names = [name for _doctype, name in of]
 	read = dict(frappe.get_all(READ, filters={"user": user, "deal": ["in", [r.name for r in rows]]},
-		fields=["deal", "read_to"], as_list=True))
+		fields=["deal", "read_to"], order_by="read_to asc", as_list=True))   # two users merged leave two rows: the furthest
 	came: dict[str, list] = {}
 	for m in frappe.get_all("Communication", filters={"reference_doctype": ["in", [DEAL, LEAD]], "reference_name": ["in", names],
 			"communication_type": "Communication", "communication_medium": "Email", "creation": [">", floor]},
 			fields=["reference_doctype", "reference_name", "creation", "sender", "sent_or_received", "owner"]):
-		deal = of.get((m.reference_doctype, m.reference_name))
-		if not deal:
-			continue
-		if not digest._ours(m):
-			came.setdefault(deal, []).append(m.creation)
-		elif m.owner == user:   # answered, in either CRM
-			read[deal] = max(read.get(deal) or floor, m.creation)
+		ours = digest._ours(m)
+		for deal in of.get((m.reference_doctype, m.reference_name), ()):
+			if not ours:
+				came.setdefault(deal, []).append(m.creation)
+			elif m.owner == user:   # answered, in either CRM
+				read[deal] = max(read.get(deal) or floor, m.creation)
 	# A website inquiry that left no email is a note.
 	for n in frappe.get_all(reply_draft.NOTE, filters={"reference_doctype": ["in", [DEAL, LEAD]], "reference_docname": ["in", names],
 			EVENT_FIELD: ["is", "set"], "creation": [">", floor]}, fields=["reference_doctype", "reference_docname", "creation"]):
-		if deal := of.get((n.reference_doctype, n.reference_docname)):
+		for deal in of.get((n.reference_doctype, n.reference_docname), ()):
 			came.setdefault(deal, []).append(n.creation)
 	return {deal: str(max(at)) for deal, at in came.items() if max(at) > (read.get(deal) or floor)}
 
@@ -58,7 +60,7 @@ def newest(rows: list) -> dict[str, str]:
 def mark(deal: str, read_to: str) -> None:
 	"""The session user has read *deal* up to *read_to*, as :func:`newest` gave it. Never moves back."""
 	read_to, user = min(get_datetime(read_to), get_datetime(now())), frappe.session.user
-	row = frappe.db.get_value(READ, {"user": user, "deal": deal}, ["name", "read_to"], as_dict=True)
+	row = frappe.db.get_value(READ, {"user": user, "deal": deal}, ["name", "read_to"], as_dict=True, order_by="read_to desc")
 	if not row:
 		# Named by the pair: of two tabs opened at once, the second insert is dropped.
 		frappe.get_doc({"doctype": READ, "user": user, "deal": deal, "read_to": read_to}).insert(
