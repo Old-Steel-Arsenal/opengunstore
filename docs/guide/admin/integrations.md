@@ -344,6 +344,7 @@ Leave **Outbound status webhook secret** blank unless an extension you installed
 | **Reconcile frequency** | Daily | Every 2 Hours, Daily, Weekly or Disabled |
 | **Request Timeout (s)** | 30 | |
 | **Follow the catalog category tree** | On | Website categories follow the shared category list |
+| **Send product costs to the shop** | Off | Every two hours, the cost of each listed product goes to WooCommerce's Cost of Goods Sold field, which must be on under WooCommerce → Settings → Advanced → Features. Consigned guns and products with no known cost are left empty. For reference on the website's orders; use the Sales Report for the books |
 | **Excise tax rate IDs** | Blank | California only: the web store's tax rates that charge excise |
 
 While **Enable sync** is off, nothing is pushed, reconciled or audited, and the **Web orders** row leaves the sidebar. With **Follow the catalog category tree** on, a product push sets its category from the shared list (see [Data Service Settings](#data-service-settings)). Untick it to leave the website's categories alone.
