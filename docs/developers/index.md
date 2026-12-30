@@ -16,7 +16,7 @@ They run on MariaDB and Redis. Pinned versions: [Pinned versions](../versions.md
 
 1. **Counter.** Staff work in ERPNext's POS and the apps' Desk pages. Every action becomes an ordinary ERPNext document: `POS Invoice` / `Sales Invoice`, `Serial No`, `Purchase Receipt`, `Stock Entry`, `Payment Entry`.
 2. **`ffl_core` hooks.** `doc_events` on those documents enforce the rules (a firearm sale does not submit until its 4473 is done and NICS says Proceed) and write the bound book: an acquisition on receipt, a disposition on sale.
-3. **`ffl_integrations`.** `doc_events` on `FFL Acquisition` / `FFL Disposition` mirror the book to FastBound. Card payments go through the active `CardProcessor`. Distributor quotes, orders and drop-ship go through a `DistributorProvider` per house; catalog reads go through the Data Service (or a local catalog).
+3. **`ffl_integrations`.** `doc_events` on `FFL Acquisition` / `FFL Disposition` mirror the book to FastBound. Card payments go through the active `CardProcessor`. Distributor quotes, orders and drop-ship go through a `DistributorProvider` per house; catalog reads go through the Data Service (or the local catalog extension).
 4. **`ffl_woo_sync`.** `doc_events` on `Item`, `Serial No` and `Stock Ledger Entry` queue product and stock pushes to WooCommerce; web orders come back by webhook and become POS documents.
 
 ```mermaid

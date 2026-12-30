@@ -116,9 +116,9 @@ test('an FFL nobody has checked is not called valid', async () => {
 	assert.match(p.page(), /to 1-23, FFL not checked/);
 	assert.doesNotMatch(dispose(p), /disabled/);
 	await p.reload({ [WEB]: [{ ...webOrder, stage: 'ready_ship', ffl_checked: true }] });
-	assert.match(p.page(), /to 1-23, FFL valid/);
+	assert.match(p.page(), /to 1-23, <span class="pd-good">FFL valid<\/span>/);
 	await p.reload({ [COUNTER]: [{ ...counterOrder, destination_ffl: '1-23' }] });   // a counter order's FFL always has its record
-	assert.match(p.page(), /to 1-23, FFL valid/);
+	assert.match(p.page(), /to 1-23, <span class="pd-good">FFL valid<\/span>/);
 });
 
 test('a distributor problem is told once, in the same words on a counter and a web card', async () => {

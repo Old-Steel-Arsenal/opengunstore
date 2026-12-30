@@ -1,12 +1,15 @@
-"""Declare the ``catalog`` queue in common_site_config ``workers`` — no Frappe
-context needed, so the queue-catalog container runs it before ``bench worker``:
+"""Declare the ``catalog`` queue in common_site_config ``workers``.
 
-    env/bin/python -m ffl_integrations.catalog_local.declare_queue sites/common_site_config.json
+The local catalog (an extension) syncs on a worker of its own, so an hour-long feed never
+sits in front of other jobs. An extension may not write the server's configuration, so the
+queue is declared here: by the queue-catalog container before it starts ``bench worker``
+(no Frappe context needed), and by the extension's setup through :func:`ensure`.
 
-Frappe only accepts a queue listed there (background_jobs.get_queues_timeout),
-and ``bench worker --queue catalog`` refuses to start otherwise; declaring it
-here means the worker works before the first ``bench migrate``. Merged:
-other queues, other keys and an operator's own catalog timeout stay.
+    env/bin/python -m ffl_integrations.distributor.catalog_queue sites/common_site_config.json
+
+Frappe only accepts a queue listed there (background_jobs.get_queues_timeout), and
+``bench worker --queue catalog`` refuses to start otherwise. Merged: other queues, other
+keys and an operator's own catalog timeout stay.
 """
 from __future__ import annotations
 
@@ -45,6 +48,19 @@ def declare(path: str) -> bool:
 		os.chmod(tmp, mode)
 		os.replace(tmp, path)
 	return changed
+
+
+def ensure() -> None:
+	"""Declare the queue on this bench, through Frappe's own config writer."""
+	import frappe
+	from frappe.installer import update_site_config
+
+	path = os.path.join(frappe.local.sites_path, "common_site_config.json")
+	if not os.path.exists(path):
+		return
+	config, changed = merged(frappe.get_file_json(path))
+	if changed:
+		update_site_config("workers", config["workers"], site_config_path=path)
 
 
 if __name__ == "__main__":

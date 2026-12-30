@@ -2,7 +2,7 @@
 ``sports_south/api_client.py`` (orders.asmx / invoices.asmx). Catalog reads go
 through the shared Data Service catalog service under distributor code ``ss``,
 exactly like RSR; on a Local-catalog site the site's own tables serve them
-(catalog_local/drivers/ss.py).
+(the local catalog extension).
 
 Ordering hard rules (SS Order Fulfillment Overview 2022-08-22, design run
 ``ss-dropship-decisions.md``):
@@ -432,12 +432,10 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 		"""A Local-catalog site also proves its inventory.asmx login."""
 		import frappe
 
-		from ffl_integrations.catalog_local import is_local
+		from ffl_integrations.distributor import local_catalog
 		from ffl_integrations.sports_south.api_client import SSOrdersClient, probe_connection
 
-		checks = [self.catalog_health_check()]
-		if is_local():
-			checks.append(self.feed_login_check())
+		checks = [self.catalog_health_check(), *local_catalog.feed_checks("ss")]
 		s = frappe.get_cached_doc(self.settings_doctype)
 		if not s.ordering_enabled:
 			checks.append({"label": "Ordering API", "ok": None,
@@ -455,23 +453,6 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 			checks.append({"label": "Sandbox", "ok": None,
 				"detail": "Test mode: orders go to the Sports South test environment, not to the warehouse."})
 		return {"checks": checks}
-
-	@staticmethod
-	def feed_login_check() -> dict:
-		"""The local catalog's inventory.asmx feed: log in and fetch the category list,
-		nothing else. The detail never carries a credential."""
-		from ffl_integrations.catalog_local.drivers import ss as feed
-
-		label = "Catalog feed (inventory.asmx)"
-		try:
-			creds = feed.credentials()
-			if creds is None:
-				return {"label": label, "ok": False, "detail": "The catalog is Local, but Sports South "
-					"Settings has no account number and API password."}
-			info = feed.InventoryTransport(creds).probe()
-		except Exception as exc:  # noqa: BLE001 — one leg reports, the others still run
-			return {"label": label, "ok": False, "detail": str(exc)}
-		return {"label": label, "ok": True, "detail": f"Logged in; {info['categories']} categories."}
 
 	def _get_client(self):
 		if self._client_obj is None:

@@ -64,7 +64,7 @@ GUNSHOP_HOOKS = {
 # The ids first_party may be declared by, shipped with the core: the manifest's
 # own claim is not enough while packages are unsigned (lazy: an id allowlist, not a
 # signature; upgrade path = package signing).
-FIRST_PARTY_IDS = frozenset({"osa_consignment", "osa_ai", "osa_ca_compliant", "osa_dropship", "osa_range"})
+FIRST_PARTY_IDS = frozenset({"osa_consignment", "osa_ai", "osa_ca_compliant", "osa_dropship", "osa_local_catalog", "osa_range"})
 # Hooks only a first-party extension may register (manifest permission "first_party"):
 # auth_hooks lets an app authenticate a request as any user, which a marketplace
 # extension must never be able to do.
@@ -72,10 +72,11 @@ FIRST_PARTY_IDS = frozenset({"osa_consignment", "osa_ai", "osa_ca_compliant", "o
 # hooks set a product's website stock, price, source and MAP mode (osa_dropship).
 # distributor_stock_batch is distributor_stock_source's batching half: its context
 # wraps the reconcile pass that writes website stock, so it ranks with it.
+# gunshop_local_catalog answers every distributor price, quantity and firearm flag.
 FIRST_PARTY_HOOKS = {
 	"auth_hooks", "override_whitelisted_methods",
-	"distributor_stock_source", "distributor_stock_batch", "dropship_source_for_item", "distributor_web_price",
-	"map_mode_for_item", "distributor_listing_push_failed", "woo_order_cancelled",
+	"distributor_stock_source", "distributor_stock_batch", "distributor_unit_costs", "dropship_source_for_item", "distributor_web_price",
+	"map_mode_for_item", "distributor_listing_push_failed", "woo_order_cancelled", "gunshop_local_catalog",
 }
 PORTAL_HOOKS = ("website_route_rules", "portal_menu_items", "website_redirects")
 # What some hooks hand an extension. Shown to the manager as permissions of the package, taken from the

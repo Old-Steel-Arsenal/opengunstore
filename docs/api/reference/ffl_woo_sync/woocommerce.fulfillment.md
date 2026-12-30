@@ -38,7 +38,7 @@ sale and its line comes off the invoice.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:700`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:701`</sub>
 
 ## `get_dispose_stock_lines`
 
@@ -56,7 +56,7 @@ from, for the "where did these come from?" step of Dispose.
 
 **Returns:** [{line, item_code, item_name, qty, locations: [{location, label, qty}], unassigned, chosen}] -- one per line that ships from the shelf as loose stock. ``chosen`` is the location already recorded for the line, or the sole place the item can only have come from (exactly one holds it, none is unassigned).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:653`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:654`</sub>
 
 ## `list_pending_web_orders`
 
@@ -101,4 +101,4 @@ Numbers tab.
 
 **Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of "no holds".
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1156`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1183`</sub>

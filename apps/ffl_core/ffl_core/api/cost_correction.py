@@ -224,7 +224,7 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
 
     # Independent, pre-write read of the serial's current book value — the audit
     # "old cost", the hint input, and the up/down direction all derive from it.
-    old_cost = _serial_book_value(sn.item_code, sn.warehouse, serial, company)
+    old_cost = serial_book_value(sn.item_code, sn.warehouse, serial, company)
 
     user = frappe.session.user
 
@@ -389,7 +389,7 @@ def list_item_serials_for_cost(item_code: str) -> dict:
             "serial": r.name,
             "warehouse": r.warehouse,
             "purchase_rate": flt(r.purchase_rate, 2),
-            "valuation": _serial_book_value(item_code, r.warehouse, r.name, wh_company[r.warehouse]),
+            "valuation": serial_book_value(item_code, r.warehouse, r.name, wh_company[r.warehouse]),
             "cash_payout": bool(paid[r.name].own or paid[r.name].goods),
             "goods_payout": paid[r.name].goods,
         })
@@ -448,7 +448,7 @@ def _reject_if_period_frozen(company: str, posting_date: str, what: str = "a cos
         ).format(stock_frozen, posting_date, what))
 
 
-def _serial_book_value(item_code: str, warehouse: str, serial: str, company: str | None) -> float:
+def serial_book_value(item_code: str, warehouse: str, serial: str, company: str | None) -> float:
     """Current per-serial ledger valuation (what issuing this one serial would
     relieve). Independent of the reconciliation internals — used for the audit
     "old cost" and the two-layer consistency check. Returns 0.0 if unpriced."""

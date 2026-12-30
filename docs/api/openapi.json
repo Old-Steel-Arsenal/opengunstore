@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "2.5.1",
+    "version": "2.6.0",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -200,6 +200,29 @@
         "required": [
           "title",
           "body"
+        ]
+      },
+      "CRM_Conversation_Read": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/CRM%20Conversation%20Read — see docs/api/frappe-rest.md.",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "User (Link: User)"
+          },
+          "deal": {
+            "type": "string",
+            "description": "Conversation (Link: CRM Deal)"
+          },
+          "read_to": {
+            "type": "string",
+            "description": "Read to"
+          }
+        },
+        "required": [
+          "user",
+          "deal",
+          "read_to"
         ]
       },
       "CRM_Customer_Memory": {
@@ -7233,6 +7256,14 @@
             ],
             "description": "Follow the catalog category tree"
           },
+          "sync_product_cost": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Send product costs to the shop"
+          },
           "excise_tax_rate_ids": {
             "type": "string",
             "description": "Excise tax rate IDs"
@@ -9244,7 +9275,7 @@
           "ffl_core"
         ],
         "summary": "Add a want to a deal's primary contact: when stock that fits arrives, you get a task.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:343`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:347`",
         "operationId": "ffl_core.api.crm.add_want",
         "responses": {
           "200": {
@@ -9320,7 +9351,7 @@
           "ffl_core"
         ],
         "summary": "Before a POS / Sales Invoice is saved: the guns on it held for a deal whose customer is not this",
-        "description": "sale's.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:678`",
+        "description": "sale's.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:682`",
         "operationId": "ffl_core.api.crm.check_sale",
         "responses": {
           "200": {
@@ -9371,7 +9402,7 @@
         "operationId": "ffl_core.api.crm.close_deal",
         "responses": {
           "200": {
-            "description": "str: The deal's stage now. Refused for a deal already Won or Lost.",
+            "description": "str: The deal's stage now: Done when it was closed. Refused for a deal already Won or Lost.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9398,6 +9429,11 @@
                   "deal": {
                     "type": "string",
                     "description": "The CRM Deal's name."
+                  },
+                  "only_me": {
+                    "type": "boolean",
+                    "description": "Take yourself off it instead, while someone else is assigned: it stays open for them, and one of them owns it if you did. With nobody else assigned it is closed.",
+                    "default": false
                   }
                 },
                 "required": [
@@ -9415,7 +9451,7 @@
           "ffl_core"
         ],
         "summary": "Close several deals' conversations at once, as :func:`close_deal` closes one (the conversation list's",
-        "description": "Close on the selected rows). A deal that cannot be closed is passed over; the others are closed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:109`",
+        "description": "Close on the selected rows). A deal that cannot be closed is passed over; the others are closed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:113`",
         "operationId": "ffl_core.api.crm.close_deals",
         "responses": {
           "200": {
@@ -9462,7 +9498,7 @@
           "ffl_core"
         ],
         "summary": "Start connecting your own mailbox to the POS: the address of the provider's sign-in page.",
-        "description": "For a staff member whose mailbox an administrator set up as an OAuth Email Account with them as\nits connected user; they sign in to their own mail account, not the administrator. Frappe's own\nAuthorize button needs read access to the Connected App, which staff do not have.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:155`",
+        "description": "For a staff member whose mailbox an administrator set up as an OAuth Email Account with them as\nits connected user; they sign in to their own mail account, not the administrator. Frappe's own\nAuthorize button needs read access to the Connected App, which staff do not have.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:159`",
         "operationId": "ffl_core.api.crm.connect_my_mailbox",
         "responses": {
           "200": {
@@ -9517,7 +9553,7 @@
           "ffl_core"
         ],
         "summary": "Frappe's report export (hooks.py overrides ``frappe.desk.reportview.export_query``), which CRM's Export",
-        "description": "button calls; on a Leads or Deals list the **My note** column, no field of the record, is left out and a\nfilter on it applied as on screen. Any other export is Frappe's, unchanged.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:439`",
+        "description": "button calls; on a Leads or Deals list the **My note** column, no field of the record, is left out and a\nfilter on it applied as on screen. Any other export is Frappe's, unchanged.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:443`",
         "operationId": "ffl_core.api.crm.crm_export_query",
         "responses": {
           "200": {
@@ -9535,7 +9571,7 @@
           "ffl_core"
         ],
         "summary": "CRM's filterable fields of a list (hooks.py overrides ``crm.api.doc.get_filterable_fields``), and on a",
-        "description": "Leads or Deals list the caller's **My note** too.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:421`",
+        "description": "Leads or Deals list the caller's **My note** too.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:425`",
         "operationId": "ffl_core.api.crm.crm_filterable_fields",
         "responses": {
           "200": {
@@ -9583,7 +9619,7 @@
           "ffl_core"
         ],
         "summary": "CRM's list data for its Leads and Deals pages (hooks.py overrides ``crm.api.doc.get_data``), with",
-        "description": "four changes: a Leads list leaves out other mail unless it filters on the status or category,\n``@me`` inside a filter's list of values is the caller (CRM's page replaces only a plain ``@me``, and\n**My follow-ups** asks for \"mine or nobody's\"), a Deals list on CRM's own columns shows the\nperson's name first, and every Leads and Deals list ends with the caller's **My note** column,\nwhich can be filtered on (ffl_core.crm.my_note).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:374`",
+        "description": "four changes: a Leads list leaves out other mail unless it filters on the status or category,\n``@me`` inside a filter's list of values is the caller (CRM's page replaces only a plain ``@me``, and\n**My follow-ups** asks for \"mine or nobody's\"), a Deals list on CRM's own columns shows the\nperson's name first, and every Leads and Deals list ends with the caller's **My note** column,\nwhich can be filtered on (ffl_core.crm.my_note).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:378`",
         "operationId": "ffl_core.api.crm.crm_list_data",
         "responses": {
           "200": {
@@ -9613,7 +9649,7 @@
           "ffl_core"
         ],
         "summary": "What the Deal page's customer card shows. Never carries an ID number, date of birth, 4473 or",
-        "description": "NICS.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:222`",
+        "description": "NICS.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:226`",
         "operationId": "ffl_core.api.crm.deal_customer_summary",
         "responses": {
           "200": {
@@ -9661,7 +9697,7 @@
           "ffl_core"
         ],
         "summary": "The Deal page's Hold guns dialog: each gun on the deal's lines, its hold and what can be done.",
-        "description": "Answers while Hold guns for deals is off too, so holds still running stay in view.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:559`",
+        "description": "Answers while Hold guns for deals is off too, so holds still running stay in view.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:563`",
         "operationId": "ffl_core.api.crm.deal_holds",
         "responses": {
           "200": {
@@ -9709,7 +9745,7 @@
           "ffl_core"
         ],
         "summary": "Stands in for CRM's quotation gates (hooks.py): the Deal page shows no Quotations tab and no",
-        "description": "**Create Quotation** button, since a deal closes through **Open order**.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:462`",
+        "description": "**Create Quotation** button, since a deal closes through **Open order**.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:466`",
         "operationId": "ffl_core.api.crm.deals_use_no_quotes",
         "responses": {
           "200": {
@@ -9739,7 +9775,7 @@
           "ffl_core"
         ],
         "summary": "A draft reply to the customer's message, written by an extension, or the one it wrote when the mail",
-        "description": "arrived while that still holds. Nothing is sent or saved.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:749`",
+        "description": "arrived while that still holds. Nothing is sent or saved.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:753`",
         "operationId": "ffl_core.api.crm.draft_reply",
         "responses": {
           "200": {
@@ -9807,7 +9843,7 @@
           "ffl_core"
         ],
         "summary": "The deal's POS customer: its link, the matches to confirm, or a new customer on confirm.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:243`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:247`",
         "operationId": "ffl_core.api.crm.ensure_deal_customer",
         "responses": {
           "200": {
@@ -9867,7 +9903,7 @@
           "ffl_core"
         ],
         "summary": "Another 48 hours on a hold. The person who placed it extends it once; after that, or for anyone",
-        "description": "else, a manager does (signed in, or picked with their PIN).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:610`",
+        "description": "else, a manager does (signed in, or picked with their PIN).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:614`",
         "operationId": "ffl_core.api.crm.extend_hold",
         "responses": {
           "200": {
@@ -9936,7 +9972,7 @@
           "ffl_core"
         ],
         "summary": "Hold guns on a deal (for 48 hours unless told otherwise): only the deal's customer can buy them meanwhile, at the",
-        "description": "counter and on the website. Each gun is judged on its own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:578`",
+        "description": "counter and on the website. Each gun is judged on its own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:582`",
         "operationId": "ffl_core.api.crm.hold_guns",
         "responses": {
           "200": {
@@ -10016,7 +10052,7 @@
           "ffl_core"
         ],
         "summary": "Make the lead for a mail the AI screening judged not to be from a customer.",
-        "description": "The mail goes by the normal mail rules with the screening skipped: a new lead shared with the team,\nor the sender's deal if they have become a customer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:190`",
+        "description": "The mail goes by the normal mail rules with the screening skipped: a new lead shared with the team,\nor the sender's deal if they have become a customer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:194`",
         "operationId": "ffl_core.api.crm.make_lead_from_mail",
         "responses": {
           "200": {
@@ -10064,7 +10100,7 @@
           "ffl_core"
         ],
         "summary": "Store what the store offers for a gun someone sells it. No email is sent, and the amount never",
-        "description": "counts as a sale (the deal's value).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:295`",
+        "description": "counts as a sale (the deal's value).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:299`",
         "operationId": "ffl_core.api.crm.make_sell_offer",
         "responses": {
           "200": {
@@ -10117,7 +10153,7 @@
           "ffl_core"
         ],
         "summary": "The Matches card of a Lead or Deal page: what the store has for this customer, priced as the",
-        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:860`",
+        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:864`",
         "operationId": "ffl_core.api.crm.matches_card",
         "responses": {
           "200": {
@@ -10170,7 +10206,7 @@
           "ffl_core"
         ],
         "summary": "The Memory card of a Lead or Deal page: what the customer told the store, and the record's summary.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:839`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:843`",
         "operationId": "ffl_core.api.crm.memory_card",
         "responses": {
           "200": {
@@ -10223,7 +10259,7 @@
           "ffl_core"
         ],
         "summary": "Clear memory: every row of the customer's memory you can see goes, and the summary of each of their",
-        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1017`",
+        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1021`",
         "operationId": "ffl_core.api.crm.memory_clear",
         "responses": {
           "200": {
@@ -10276,7 +10312,7 @@
           "ffl_core"
         ],
         "summary": "Edit memory: save what the customer's memory says. A new or changed row is yours and the AI leaves",
-        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:996`",
+        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1000`",
         "operationId": "ffl_core.api.crm.memory_save",
         "responses": {
           "200": {
@@ -10333,7 +10369,7 @@
           "ffl_core"
         ],
         "summary": "The customer message a row of the Memory card came from (its \"said\" link).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:977`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:981`",
         "operationId": "ffl_core.api.crm.memory_source",
         "responses": {
           "200": {
@@ -10391,7 +10427,7 @@
           "ffl_core"
         ],
         "summary": "Update memory: have the extension read the record's latest customer messages now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1036`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1040`",
         "operationId": "ffl_core.api.crm.memory_update_now",
         "responses": {
           "200": {
@@ -10444,7 +10480,7 @@
           "ffl_core"
         ],
         "summary": "Your own note on a Lead or Deal, which no one else sees.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:918`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:922`",
         "operationId": "ffl_core.api.crm.my_note",
         "responses": {
           "200": {
@@ -10497,7 +10533,7 @@
           "ffl_core"
         ],
         "summary": "The My note card of a Lead or Deal page: your own note, a box to change it, and its earlier texts.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:937`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:941`",
         "operationId": "ffl_core.api.crm.my_note_card",
         "responses": {
           "200": {
@@ -10550,7 +10586,7 @@
           "ffl_core"
         ],
         "summary": "Set your own note on a Lead or Deal; the text it had is kept in its history. Anyone who may open the",
-        "description": "record may keep a note on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:955`",
+        "description": "record may keep a note on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:959`",
         "operationId": "ffl_core.api.crm.my_note_save",
         "responses": {
           "200": {
@@ -10608,7 +10644,7 @@
           "ffl_core"
         ],
         "summary": "Add a note for other staff to a Lead or Deal, from its Notes card. It is a CRM note: it is on the",
-        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:898`",
+        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:902`",
         "operationId": "ffl_core.api.crm.notes_add",
         "responses": {
           "200": {
@@ -10666,7 +10702,7 @@
           "ffl_core"
         ],
         "summary": "The Notes card of a Lead or Deal page: the notes staff left on it, pinned first, then newest first.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:880`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:884`",
         "operationId": "ffl_core.api.crm.notes_card",
         "responses": {
           "200": {
@@ -10767,7 +10803,7 @@
           "ffl_core"
         ],
         "summary": "Save a deal with a customer as a Create Order draft, to finish the sale on that page.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:262`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:266`",
         "operationId": "ffl_core.api.crm.open_deal_order",
         "responses": {
           "200": {
@@ -10815,7 +10851,7 @@
           "ffl_core"
         ],
         "summary": "A manager ends a deal's hold at the counter so the gun can be sold to someone else; the deal's",
-        "description": "owner gets a task. A manager signed in approves their own; anyone else names one, who types their\ncounter PIN (or password).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:704`",
+        "description": "owner gets a task. A manager signed in approves their own; anyone else names one, who types their\ncounter PIN (or password).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:708`",
         "operationId": "ffl_core.api.crm.override_hold",
         "responses": {
           "200": {
@@ -10889,7 +10925,7 @@
           "ffl_core"
         ],
         "summary": "The grammar of what you wrote in the mail composer, corrected by an extension. Nothing is sent or",
-        "description": "saved; numbers, amounts, email addresses and links are never changed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:775`",
+        "description": "saved; numbers, amounts, email addresses and links are never changed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:779`",
         "operationId": "ffl_core.api.crm.polish_reply",
         "responses": {
           "200": {
@@ -10947,7 +10983,7 @@
           "ffl_core"
         ],
         "summary": "The products Insert price offers on a Lead or Deal, most relevant first, at the register's price.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:797`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:801`",
         "operationId": "ffl_core.api.crm.price_options",
         "responses": {
           "200": {
@@ -11000,7 +11036,7 @@
           "ffl_core"
         ],
         "summary": "The line Insert price puts in the reply, priced now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:814`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:818`",
         "operationId": "ffl_core.api.crm.price_text",
         "responses": {
           "200": {
@@ -11065,7 +11101,7 @@
           "ffl_core"
         ],
         "summary": "End a hold: the gun is for sale to anyone again. Whoever placed it, the deal owner or a manager;",
-        "description": "anyone else with a manager's PIN.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:631`",
+        "description": "anyone else with a manager's PIN.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:635`",
         "operationId": "ffl_core.api.crm.release_hold",
         "responses": {
           "200": {
@@ -11141,7 +11177,7 @@
           "ffl_core"
         ],
         "summary": "Which of a Lead or Deal page's Draft reply and Insert price buttons show. No network call.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:729`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:733`",
         "operationId": "ffl_core.api.crm.reply_draft_ready",
         "responses": {
           "200": {
@@ -11194,7 +11230,7 @@
           "ffl_core"
         ],
         "summary": "Your own reply queue: the customers on your CRM leads and deals who wait for an answer, longest first.",
-        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1054`",
+        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1058`",
         "operationId": "ffl_core.api.crm.reply_queue",
         "responses": {
           "200": {
@@ -11224,7 +11260,7 @@
           "ffl_core"
         ],
         "summary": "What the register's Trade-in dialog is filled with to receive a sell request's gun. Writes",
-        "description": "nothing: staff check the gun and submit the dialog, and that books it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:326`",
+        "description": "nothing: staff check the gun and submit the dialog, and that books it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:330`",
         "operationId": "ffl_core.api.crm.sell_gun_intake",
         "responses": {
           "200": {
@@ -11272,7 +11308,7 @@
           "ffl_core"
         ],
         "summary": "The seller accepted the offer: the deal waits for the gun from today. A second call keeps the",
-        "description": "first day.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:311`",
+        "description": "first day.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:315`",
         "operationId": "ffl_core.api.crm.sell_offer_accepted",
         "responses": {
           "200": {
@@ -11320,7 +11356,7 @@
           "ffl_core"
         ],
         "summary": "What a sell request's Gun offered card shows: the gun, its photos and where the buy stands.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:277`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:281`",
         "operationId": "ffl_core.api.crm.sell_request_card",
         "responses": {
           "200": {
@@ -11368,7 +11404,7 @@
           "ffl_core"
         ],
         "summary": "The live deal hold on one gun, for the counter. Carries no ID, 4473 or NICS data.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:654`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:658`",
         "operationId": "ffl_core.api.crm.serial_hold",
         "responses": {
           "200": {
@@ -11467,7 +11503,7 @@
           "ffl_core"
         ],
         "summary": "Give conversations to someone: they become the owner, and are told as on any assignment. People already on",
-        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:94`",
+        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:109`",
         "operationId": "ffl_core.api.crm_app.assign",
         "responses": {
           "200": {
@@ -11523,7 +11559,7 @@
         "operationId": "ffl_core.api.crm_app.conversation",
         "responses": {
           "200": {
-            "description": "dict: {\"moved_to\": the CRM Deal} for a lead that became one, else {\"doctype\", \"name\", \"title\", \"first_name\", \"email\", \"phone\", \"contact\", \"status\", \"finished\", \"done\": closed by hand, \"waiting_since\", \"subject\", \"category\", \"assignees\", \"can_write\", \"sell\": a sell request's {\"gun\", \"stage\", \"offer\", \"currency\", \"details\", \"photos\"} or None, \"mails\": oldest first [{\"name\", \"ours\", \"sender\", \"sender_name\", \"to\", \"cc\", \"bcc\", \"subject\", \"html\": as stored, not cleaned, \"at\", \"status\", \"scheduled\", \"can_change\", \"attachments\"}], \"notes\": [{\"name\", \"text\", \"by\", \"at\", \"pinned\"}], \"tasks\": [{\"name\", \"title\", \"due\", \"assigned_to\"}], \"my_note\", \"files\"}.",
+            "description": "dict: {\"moved_to\": the CRM Deal} for a lead that became one, else {\"doctype\", \"name\", \"title\", \"first_name\", \"email\", \"phone\", \"contact\", \"status\", \"finished\", \"done\": closed by hand, \"waiting_since\", \"subject\", \"category\", \"assignees\", \"can_write\", \"sell\": a sell request's {\"gun\", \"stage\", \"offer\", \"currency\", \"details\", \"photos\"} or None, \"mails\": oldest first [{\"name\", \"ours\", \"sender\", \"sender_name\", \"to\", \"cc\", \"bcc\", \"subject\", \"html\": as stored, not cleaned, \"at\", \"status\", \"scheduled\", \"can_change\", \"attachments\"}], \"notes\": [{\"name\", \"text\", \"by\", \"at\", \"pinned\"}], \"tasks\": [{\"name\", \"title\", \"due\", \"assigned_to\"}], \"my_note\", \"files\", \"unread_to\": for ``mark_read`` when a customer's message is new to you, else None}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11576,7 +11612,7 @@
         "operationId": "ffl_core.api.crm_app.conversation_list",
         "responses": {
           "200": {
-            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}], \"my_note\": your own note on it}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
+            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}], \"my_note\": your own note on it, \"unread\": a customer's message you have not opened}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11668,7 +11704,7 @@
           "ffl_core"
         ],
         "summary": "File a piece of mail as other mail.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:159`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:174`",
         "operationId": "ffl_core.api.crm_app.file_mail",
         "responses": {
           "200": {
@@ -11721,7 +11757,7 @@
           "ffl_core"
         ],
         "summary": "Mark a CRM Task done.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:174`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:189`",
         "operationId": "ffl_core.api.crm_app.finish_task",
         "responses": {
           "200": {
@@ -11769,7 +11805,7 @@
           "ffl_core"
         ],
         "summary": "Make a conversation of a piece of other mail, by CRM's own conversion.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:144`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:159`",
         "operationId": "ffl_core.api.crm_app.make_conversation",
         "responses": {
           "200": {
@@ -11811,6 +11847,59 @@
                 },
                 "required": [
                   "lead"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.crm_app.mark_read": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "You have read a conversation: it is no longer unread in your lists. Nobody else's change.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:94`",
+        "operationId": "ffl_core.api.crm_app.mark_read",
+        "responses": {
+          "200": {
+            "description": "None: Nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "The CRM Deal's name."
+                  },
+                  "read_to": {
+                    "type": "string",
+                    "description": "The \"unread_to\" ``conversation`` gave. A message that came after it stays unread."
+                  }
+                },
+                "required": [
+                  "name",
+                  "read_to"
                 ]
               }
             }
@@ -11875,7 +11964,7 @@
           "ffl_core"
         ],
         "summary": "The people who have a conversation, or every contact a search finds, 50 at a time.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:188`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:203`",
         "operationId": "ffl_core.api.crm_app.people",
         "responses": {
           "200": {
@@ -11926,7 +12015,7 @@
           "ffl_core"
         ],
         "summary": "One contact: their conversations, and what the store knows of them as a customer.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:203`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:218`",
         "operationId": "ffl_core.api.crm_app.person",
         "responses": {
           "200": {
@@ -11974,7 +12063,7 @@
           "ffl_core"
         ],
         "summary": "Open a conversation again that was closed by hand.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:130`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:145`",
         "operationId": "ffl_core.api.crm_app.reopen",
         "responses": {
           "200": {
@@ -12022,7 +12111,7 @@
           "ffl_core"
         ],
         "summary": "Change your own choices on the CRM pages.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:233`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:248`",
         "operationId": "ffl_core.api.crm_app.save_prefs",
         "responses": {
           "200": {
@@ -12069,7 +12158,7 @@
           "ffl_core"
         ],
         "summary": "Change the store's CRM settings; the ones not named stay.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:260`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:275`",
         "operationId": "ffl_core.api.crm_app.save_settings",
         "responses": {
           "200": {
@@ -12116,7 +12205,7 @@
           "ffl_core"
         ],
         "summary": "People and conversations a text finds: names, email addresses, phone numbers and mail subjects.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:219`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:234`",
         "operationId": "ffl_core.api.crm_app.search",
         "responses": {
           "200": {
@@ -12164,7 +12253,7 @@
           "ffl_core"
         ],
         "summary": "The store's CRM settings (Lead Mail Settings), as the Settings page edits them.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:248`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:263`",
         "operationId": "ffl_core.api.crm_app.settings",
         "responses": {
           "200": {
@@ -12194,7 +12283,7 @@
           "ffl_core"
         ],
         "summary": "Take someone off a conversation. With nobody left on it a waiting customer is back in the Inbox.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:115`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:130`",
         "operationId": "ffl_core.api.crm_app.unassign",
         "responses": {
           "200": {
@@ -25517,7 +25606,7 @@
           "ffl_integrations"
         ],
         "summary": "Live-verify an FFL number via the configured EZ Check provider and",
-        "description": "upsert the result into ATF FFL Record. Used by the \"+ Lookup by FFL #\"\nbutton on the ATF FFL Record list view to seed a new row in one click.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:165`",
+        "description": "upsert the result into ATF FFL Record. Used by the \"+ Lookup by FFL #\"\nbutton on the ATF FFL Record list view to seed a new row in one click.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:166`",
         "operationId": "ffl_integrations.atf.ez_check.lookup_and_create",
         "responses": {
           "200": {
@@ -25565,7 +25654,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-run live EZ Check for every ATF FFL Record.",
-        "description": "Useful after the scraper / cache schema changes (e.g. License Type\nderivation, address column persistence) so existing rows are filled in\nwithout manual clicks. Skips gracefully when a row no longer exists\nupstream.\n\nOne live lookup per record outlasts a web request, so a call over the web\nqueues the run, one at a time. When it ends, whoever started it gets a\nnotification with the counts and each record that got no answer; a record's\nlive_verified_at is when it was last answered. Called from bench or code it\nruns at once.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:98`",
+        "description": "Useful after the scraper / cache schema changes (e.g. License Type\nderivation, address column persistence) so existing rows are filled in\nwithout manual clicks. Skips gracefully when a row no longer exists\nupstream.\n\nOne live lookup per record outlasts a web request, so a call over the web\nqueues the run, one at a time. When it ends, whoever started it gets a\nnotification with the counts and each record that got no answer; a record's\nlive_verified_at is when it was last answered. Called from bench or code it\nruns at once.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/atf/ez_check.py:99`",
         "operationId": "ffl_integrations.atf.ez_check.re_verify_all",
         "responses": {
           "200": {
@@ -25873,7 +25962,7 @@
           "ffl_integrations"
         ],
         "summary": "The site's capabilities, for desk pages that refresh without a reload.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:209`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:212`",
         "operationId": "ffl_integrations.data_service.get_capabilities",
         "responses": {
           "200": {
@@ -26774,7 +26863,7 @@
           "ffl_integrations"
         ],
         "summary": "Everything the distributor-hub page renders, in one round trip.",
-        "description": "Heartbeats are guarded per provider — a dead catalog service greys that\nprovider's health line instead of blanking the page.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:41`",
+        "description": "Heartbeats are guarded per provider — a dead catalog service greys that\nprovider's health line instead of blanking the page.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:40`",
         "operationId": "ffl_integrations.distributor.hub.overview",
         "responses": {
           "200": {
@@ -26804,7 +26893,7 @@
           "ffl_integrations"
         ],
         "summary": "Persist a FULL permutation of distributor names as priorities 1..N.",
-        "description": "Partial lists are rejected — a missing row would silently keep a stale\npriority that may collide with the new ones.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:192`",
+        "description": "Partial lists are rejected — a missing row would silently keep a stale\npriority that may collide with the new ones.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:191`",
         "operationId": "ffl_integrations.distributor.hub.reorder",
         "responses": {
           "200": {
@@ -26851,7 +26940,7 @@
           "ffl_integrations"
         ],
         "summary": "Queue every lane of one house's local catalog now (the hub's Sync now).",
-        "description": "Each lane's schedule is skipped; no guard is: a short, truncated or shrunk\nfeed file is refused as on a scheduled run.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:247`",
+        "description": "Each lane's schedule is skipped; no guard is: a short, truncated or shrunk\nfeed file is refused as on a scheduled run.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:246`",
         "operationId": "ffl_integrations.distributor.hub.sync_now",
         "responses": {
           "200": {
@@ -26899,7 +26988,7 @@
           "ffl_integrations"
         ],
         "summary": "Run the provider's live connection probe for one distributor.",
-        "description": "Read-role gated: it is a diagnostic with no order-side effects\n(providers keep probes read-only).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:224`",
+        "description": "Read-role gated: it is a diagnostic with no order-side effects\n(providers keep probes read-only).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:223`",
         "operationId": "ffl_integrations.distributor.hub.test_connection",
         "responses": {
           "200": {
@@ -26947,7 +27036,7 @@
           "ffl_integrations"
         ],
         "summary": "Flip one routing flag on one distributor.",
-        "description": "Doc-level write permission enforced on top of the role gate (a Purchase\nManager without a doc share still passes — doctype perms grant write —\nbut User Permissions are honoured).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles + doc-level write check.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:164`",
+        "description": "Doc-level write permission enforced on top of the role gate (a Purchase\nManager without a doc share still passes — doctype perms grant write —\nbut User Permissions are honoured).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles + doc-level write check.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:163`",
         "operationId": "ffl_integrations.distributor.hub.toggle_flag",
         "responses": {
           "200": {
@@ -29023,7 +29112,7 @@
           "ffl_integrations"
         ],
         "summary": "Settings toolbar: catalog health for every enabled house through the",
-        "description": "site-wide service (or this site's own tables when the catalog source is\nLocal), recording the contract version on the Status tab.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:105`",
+        "description": "site-wide service (or this site's own tables when the catalog source is\nLocal), recording the contract version on the Status tab.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:117`",
         "operationId": "ffl_integrations.ffl_integrations.doctype.data_service_settings.data_service_settings.test_connection",
         "responses": {
           "200": {
@@ -29958,7 +30047,7 @@
           "ffl_integrations"
         ],
         "summary": "Name the gun that fills one unit of a model-level GunBroker order.",
-        "description": "Reserves the gun for the order (the claim becomes a hold), tells the other\nstorefronts it is gone, and records who assigned it and when. Naming a\ndifferent gun for a unit that already has one swaps them: the old gun is\nreleased only if this order holds it. An empty ``serial_no`` unassigns the\nunit, which makes it an open claim again. Calling it again with the gun the\nunit already has changes nothing.\n\nRefused: a gun of another model (a model pooled under this one must be filed\nunder it first), a customer's consignment or transfer gun, one in custody,\none the order already holds for another unit, one that is not free (held by a\ncounter order or another channel, out on consignment, possibly already sold on\nGunBroker), and, on a Type 03 collector order, a gun not old enough to be a\ncurio or relic. Nothing is changed on a refusal.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:975`",
+        "description": "Reserves the gun for the order (the claim becomes a hold), tells the other\nstorefronts it is gone, and records who assigned it and when. Naming a\ndifferent gun for a unit that already has one swaps them: the old gun is\nreleased only if this order holds it. An empty ``serial_no`` unassigns the\nunit, which makes it an open claim again. Calling it again with the gun the\nunit already has changes nothing.\n\nRefused: a gun of another model (a model pooled under this one must be filed\nunder it first), a customer's consignment or transfer gun, one in custody,\none the order already holds for another unit, one that is not free (held by a\ncounter order or another channel, out on consignment, possibly already sold on\nGunBroker), and, on a Type 03 collector order, a gun not old enough to be a\ncurio or relic. Nothing is changed on a refusal.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:978`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.assign_gb_unit_serial",
         "responses": {
           "200": {
@@ -30016,7 +30105,7 @@
           "ffl_integrations"
         ],
         "summary": "Repair the deposit date (and cheque number) recorded on a GunBroker order.",
-        "description": "For the row that cannot otherwise be fixed. The four payment fields are\nread-only on the form — they are a record of what was banked, not something\nto retype — and the document refuses to save when a mode is recorded with no\ndeposit date. A row in that state (a direct database write, an import, a\nhalf-finished edit) is reported by the daily audit and then cannot be\ncorrected through the Desk at all: the field will not accept typing and\nopening the form and saving throws.\n\nDeliberately narrow: the date and the reference number, nothing else. The\namount, the mode and whether the order is paid are what was banked — those\nare mark_payment_received's, and once a receipt is posted they are an\naccounting correction rather than an edit.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:737`",
+        "description": "For the row that cannot otherwise be fixed. The four payment fields are\nread-only on the form — they are a record of what was banked, not something\nto retype — and the document refuses to save when a mode is recorded with no\ndeposit date. A row in that state (a direct database write, an import, a\nhalf-finished edit) is reported by the daily audit and then cannot be\ncorrected through the Desk at all: the field will not accept typing and\nopening the form and saving throws.\n\nDeliberately narrow: the date and the reference number, nothing else. The\namount, the mode and whether the order is paid are what was banked — those\nare mark_payment_received's, and once a receipt is posted they are an\naccounting correction rather than an edit.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:740`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.correct_payment_details",
         "responses": {
           "200": {
@@ -30076,7 +30165,7 @@
           "ffl_integrations"
         ],
         "summary": "Book the bound-book exit for a paid GunBroker order (the Dispose action).",
-        "description": "One submitted \"FFL Transfer\" disposition per regulated gun, each of which\nissues its own stock-out and queues its own FastBound push. Idempotent on\n{serial, gunbroker_order}. An ANTIQUE on the order gets no disposition —\nit is GCA-exempt, so it is issued straight out of stock instead\n(``_retire_antique_units``). Whether a dealer is involved at all is\n``needs_dealer``: an order that is all antiques and names no licence ships\nto the buyer, and that decision is written to ``ships_direct`` for the\ninvoice and the card to read. A serialized unit that is neither a\nregulated firearm nor an antique is refused outright. The revenue invoice\nis raised at the end and a failure there does not roll back the\ndispositions — create_gb_invoice_now retries.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1157`",
+        "description": "One submitted \"FFL Transfer\" disposition per regulated gun, each of which\nissues its own stock-out and queues its own FastBound push. Idempotent on\n{serial, gunbroker_order}. An ANTIQUE on the order gets no disposition —\nit is GCA-exempt, so it is issued straight out of stock instead\n(``_retire_antique_units``). Whether a dealer is involved at all is\n``needs_dealer``: an order that is all antiques and names no licence ships\nto the buyer, and that decision is written to ``ships_direct`` for the\ninvoice and the card to read. A serialized unit that is neither a\nregulated firearm nor an antique is refused outright. The revenue invoice\nis raised at the end and a failure there does not roll back the\ndispositions — create_gb_invoice_now retries.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1160`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.dispose_gb_order",
         "responses": {
           "200": {
@@ -30130,7 +30219,7 @@
           "ffl_integrations"
         ],
         "summary": "Send GunBroker the tracking number of a label bought outside the POS shipment.",
-        "description": "For a label bought on an order staff built in ShipStation by hand: the\nPOS's own shipment has no label, so the poll has nothing to find. The\nnumber must belong to a live (not voided) ShipStation label — that is\nstill the \"a label was bought\" fact the write-back waits for — and it is\nthen sent the same way the poll sends one. A number GunBroker already has is\nreplaced only once its own label is voided.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1709`",
+        "description": "For a label bought on an order staff built in ShipStation by hand: the\nPOS's own shipment has no label, so the poll has nothing to find. The\nnumber must belong to a live (not voided) ShipStation label — that is\nstill the \"a label was bought\" fact the write-back waits for — and it is\nthen sent the same way the poll sends one. A number GunBroker already has is\nreplaced only once its own label is voided.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1712`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.enter_gb_tracking",
         "responses": {
           "200": {
@@ -30183,7 +30272,7 @@
           "ffl_integrations"
         ],
         "summary": "The loose-stock lines of a GunBroker order and where in the store each can be",
-        "description": "taken from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1133`",
+        "description": "taken from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1136`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.get_dispose_stock_lines",
         "responses": {
           "200": {
@@ -30261,7 +30350,7 @@
           "ffl_integrations"
         ],
         "summary": "Mark one unit of a model-level order as refunded on GunBroker.",
-        "description": "For an oversold order: the buyer paid for N, only N-1 guns exist, and the\nbuyer is refunded for the missing one on GunBroker's side. A unit marked\nrefunded stops counting as a claim, gets no gun, no bound-book entry and no\ninvoice line; the seller fee is still accrued on the whole GunBroker line,\nbecause GunBroker does not reduce it for a refund. The invoice then no longer\nagrees with what GunBroker charged and stays in Draft for a person to check\nthe refund against the statement.\n\nMarking a unit that already has a gun releases the gun (if this order holds\nit). ``refunded=0`` undoes the mark.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1084`",
+        "description": "For an oversold order: the buyer paid for N, only N-1 guns exist, and the\nbuyer is refunded for the missing one on GunBroker's side. A unit marked\nrefunded stops counting as a claim, gets no gun, no bound-book entry and no\ninvoice line; the seller fee is still accrued on the whole GunBroker line,\nbecause GunBroker does not reduce it for a refund. The invoice then no longer\nagrees with what GunBroker charged and stays in Draft for a person to check\nthe refund against the statement.\n\nMarking a unit that already has a gun releases the gun (if this order holds\nit). ``refunded=0`` undoes the mark.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1087`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.mark_gb_unit_refunded",
         "responses": {
           "200": {
@@ -30319,7 +30408,7 @@
           "ffl_integrations"
         ],
         "summary": "Record that a GunBroker buyer's payment has been banked.",
-        "description": "This is the fact the Dispose gate opens on, and it is deliberately not\nGunBroker's own \"payment received\" flag: that flag is a click on their\nwebsite, and a gun must not leave the building on the strength of it.\n\nNo Payment Entry is created here. GunBroker orders are paid before they are\ninvoiced, and the invoice does not exist until the guns are disposed — so\nthere is nothing to book the receipt against yet. The values recorded here\nare replayed onto a Payment Entry the moment the invoice is raised, against\nthe account of the Mode of Payment recorded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:494`",
+        "description": "This is the fact the Dispose gate opens on, and it is deliberately not\nGunBroker's own \"payment received\" flag: that flag is a click on their\nwebsite, and a gun must not leave the building on the strength of it.\n\nNo Payment Entry is created here. GunBroker orders are paid before they are\ninvoiced, and the invoice does not exist until the guns are disposed — so\nthere is nothing to book the receipt against yet. The values recorded here\nare replayed onto a Payment Entry the moment the invoice is raised, against\nthe account of the Mode of Payment recorded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:497`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.mark_payment_received",
         "responses": {
           "200": {
@@ -30396,7 +30485,7 @@
           "ffl_integrations"
         ],
         "summary": "Push a paid GunBroker order to ShipStation (the Pending Order Ship action).",
-        "description": "Same as a counter or web order: Ship does not wait for Dispose. Before\nDispose there is no invoice, so the shipment is built off the order itself\nand its id is kept on the order; revenue copies it onto the invoice when\nDispose raises one, which is where the tracking write-back reads it. After\nDispose this is the invoice's own push_shipment.\n\nThe gates are Dispose's (paid, FFL received, every unit named, no\nunresolved line) plus a valid destination, so nothing reaches ShipStation\nthat Dispose would then refuse. A C&R licence is only verified in the\nDispose dialog, so a C&R order not yet verified must Dispose first.\nTracking still goes back to GunBroker only after Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1768`",
+        "description": "Same as a counter or web order: Ship does not wait for Dispose. Before\nDispose there is no invoice, so the shipment is built off the order itself\nand its id is kept on the order; revenue copies it onto the invoice when\nDispose raises one, which is where the tracking write-back reads it. After\nDispose this is the invoice's own push_shipment.\n\nThe gates are Dispose's (paid, FFL received, every unit named, no\nunresolved line) plus a valid destination, so nothing reaches ShipStation\nthat Dispose would then refuse. A C&R licence is only verified in the\nDispose dialog, so a C&R order not yet verified must Dispose first.\nTracking still goes back to GunBroker only after Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1771`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.push_gb_shipment",
         "responses": {
           "200": {
@@ -30444,7 +30533,7 @@
           "ffl_integrations"
         ],
         "summary": "Write this order's tracking number back to GunBroker now.",
-        "description": "The scheduled poll does this on its own every ten minutes; this is for the\noperator who has just bought the label and wants the buyer to see it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1685`",
+        "description": "The scheduled poll does this on its own every ten minutes; this is for the\noperator who has just bought the label and wants the buyer to see it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1688`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.push_tracking_now",
         "responses": {
           "200": {
@@ -34244,6 +34333,52 @@
         }
       }
     },
+    "/api/method/ffl_woo_sync.woocommerce.cost.preview_product_costs": {
+      "post": {
+        "tags": [
+          "ffl_woo_sync"
+        ],
+        "summary": "The cost each listed product would carry on the website. Writes nothing and asks the",
+        "description": "website nothing.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:150`",
+        "operationId": "ffl_woo_sync.woocommerce.cost.preview_product_costs",
+        "responses": {
+          "200": {
+            "description": "{\"enabled\": bool, \"products\": [{doctype, name, product_id, parent, cost}]}; cost null = not known, the product is left as it is; 0 = left empty on the website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": "string",
+                    "description": "\"retail\" (default; the only store).",
+                    "default": "retail"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_woo_sync.woocommerce.customer_import.import_customers": {
       "post": {
         "tags": [
@@ -34335,7 +34470,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Dispose the firearms on a paid Woo Online Order (web Dispose action).",
-        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\nA gun refunded on WooCommerce before it shipped is left out: it goes back on\nsale and its line comes off the invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:700`",
+        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\nA gun refunded on WooCommerce before it shipped is left out: it goes back on\nsale and its line comes off the invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:701`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.dispose_web_order",
         "responses": {
           "200": {
@@ -34393,7 +34528,7 @@
           "ffl_woo_sync"
         ],
         "summary": "The loose-stock lines of a web order and where in the store each can be taken",
-        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:653`",
+        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:654`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.get_dispose_stock_lines",
         "responses": {
           "200": {
@@ -34471,7 +34606,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Web-order hold registry for one Item's in-stock serials.",
-        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1156`",
+        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1183`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.reserved_web_serials",
         "responses": {
           "200": {

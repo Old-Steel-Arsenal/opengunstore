@@ -1,6 +1,7 @@
 """Pluggable ATF EZ Check provider with TTL-based caching to ATF FFL Record."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Protocol
@@ -262,6 +263,11 @@ def _is_fresh(cache: dict | None) -> bool:
 	return delta < timedelta(minutes=ttl_minutes)
 
 
+def checked_recently(ffl_number: str) -> bool:
+	"""eZ Check answered for this license within the cache lifetime."""
+	return _is_fresh(_load_cache(ffl_number))
+
+
 def _result_from_cache(cache: dict) -> EZCheckResult:
 	address = ", ".join(p for p in (cache.get("street"), cache.get("street2"),
 		cache.get("city"), cache.get("state"), cache.get("zip")) if p)
@@ -322,7 +328,11 @@ def _upsert_cache(result: EZCheckResult) -> None:
 		"loaded_at": now_datetime(),
 		"live_verified_at": now_datetime(),
 	}
-	if frappe.db.exists("ATF FFL Record", result.ffl_number):
+	on_file = frappe.db.get_value("ATF FFL Record", result.ffl_number,
+		["street", "street2", "city", "state", "zip"], as_dict=True)
+	if on_file:
+		if not values["state"] and _same_address(on_file, result.address or values["street"]):
+			values.update(on_file)
 		frappe.db.set_value("ATF FFL Record", result.ffl_number, values, update_modified=False)
 	else:
 		try:
@@ -335,6 +345,16 @@ def _upsert_cache(result: EZCheckResult) -> None:
 			# Concurrent insert raced ahead; fall back to update.
 			frappe.db.set_value("ATF FFL Record", result.ffl_number, values, update_modified=False)
 	frappe.db.commit()
+
+
+def _same_address(on_file: dict, line: str) -> bool:
+	"""The parts on file, put back together, are the ATF's line word for word: a person split by hand what the
+	parser could not, and the dealer has not moved. Anything else takes the new line, never the old premises."""
+	def words(text: str) -> list[str]:
+		return re.findall(r"\w+", text.upper())
+
+	return bool(on_file.get("state")) and words(line) == words(
+		" ".join(on_file.get(f) or "" for f in ("street", "street2", "city", "state", "zip")))
 
 
 class _ManualOnlyProvider:

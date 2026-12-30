@@ -9,7 +9,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.api import crm_app as api
-from ffl_core.crm import conversations, version
+from ffl_core.crm import conversations, unread, version
 from ffl_core.crm.mail import CATEGORY_FIELD, LEAD, OTHER_MAIL, _new_lead
 from ffl_core.tests import test_crm_memory as M
 from ffl_core.tests.crm_support import CLERK, MANAGER, CRMTestCase, user
@@ -55,6 +55,19 @@ class CRMAppCase(CRMTestCase):
 
 
 class TestLists(CRMAppCase):
+	def unread_since(self, hours: int) -> None:
+		frappe.db.set_default(unread.SINCE, str(add_to_date(now_datetime(), hours=hours)))
+		# A new site's Administrator is made before the site has its time zone: hours ahead of its clock.
+		frappe.db.set_value("User", "Administrator", "creation", add_to_date(now_datetime(), days=-1), update_modified=False)
+
+	def is_unread(self, deal) -> bool:
+		return next(r["unread"] for r in api.conversation_list("all", assigned="")["rows"] if r["name"] == deal.name)
+
+	def open(self, deal) -> None:
+		"""As the page does."""
+		if at := api.conversation(DEAL, deal.name)["unread_to"]:
+			api.mark_read(deal.name, at)
+
 	def test_a_waiting_deal_moves_from_inbox_to_its_person_and_out_when_closed(self):
 		deal = self.deal()
 		frappe.set_user(MANAGER)
@@ -86,6 +99,94 @@ class TestLists(CRMAppCase):
 		self.assertEqual(note(), "Call after five")
 		frappe.set_user("Administrator")
 		self.assertEqual(note(), "", "nobody else is shown it")
+
+	def test_a_customers_message_is_unread_for_each_person_until_they_open_it(self):
+		deal = self.deal(_assign=json.dumps([MANAGER, CLERK]))
+		self.unread_since(hours=-1)
+		self.assertFalse(self.is_unread(deal), "nothing was written")
+		_mail(DEAL, deal.name, received=False, owner=CLERK)
+		self.assertFalse(self.is_unread(deal), "what the store sends is not unread")
+		_mail(DEAL, deal.name)
+		self.assertTrue(self.is_unread(deal))
+		self.open(deal)
+		self.assertFalse(self.is_unread(deal))
+		self.assertIsNone(api.conversation(DEAL, deal.name)["unread_to"])
+		frappe.set_user(MANAGER)
+		self.assertTrue(self.is_unread(deal), "a colleague's reading is theirs alone")
+		_mail(DEAL, deal.name)
+		frappe.set_user("Administrator")
+		self.assertTrue(self.is_unread(deal), "the next message is unread again")
+
+	def test_a_message_that_came_while_reading_stays_unread(self):
+		deal = self.deal()
+		self.unread_since(hours=-1)
+		_mail(DEAL, deal.name)
+		shown = api.conversation(DEAL, deal.name)["unread_to"]
+		_mail(DEAL, deal.name)
+		api.mark_read(deal.name, shown)
+		self.assertTrue(self.is_unread(deal))
+		self.open(deal)
+		api.mark_read(deal.name, shown)   # a slow tab
+		self.assertFalse(self.is_unread(deal))
+
+	def test_your_own_answer_reads_it_and_the_leads_mail_counts(self):
+		lead = _new_lead(BUYER, "Pat Buyer")
+		deal = self.deal(lead=lead)
+		self.unread_since(hours=-1)
+		_mail(LEAD, lead)
+		self.assertTrue(self.is_unread(deal))
+		_mail(DEAL, deal.name, received=False)
+		self.assertFalse(self.is_unread(deal))
+
+	def test_every_deal_of_a_lead_is_unread_for_its_mail(self):
+		lead = _new_lead(BUYER, "Pat Buyer")
+		one, two = self.deal(lead=lead), self.deal(lead=lead)
+		self.unread_since(hours=-1)
+		_mail(LEAD, lead)
+		self.assertTrue(self.is_unread(one) and self.is_unread(two))
+		self.open(one)
+		self.assertFalse(self.is_unread(one))
+		self.assertTrue(self.is_unread(two))
+
+	def test_two_read_rows_of_merged_users_count_as_the_furthest(self):
+		deal = self.deal()
+		self.unread_since(hours=-1)
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		row = frappe.get_doc(unread.READ, {"deal": deal.name})
+		frappe.get_doc({"doctype": unread.READ, "user": row.user, "deal": deal.name, "read_to": add_to_date(row.read_to, hours=-1)}
+			).insert(set_name="merged-away")
+		self.assertFalse(self.is_unread(deal))
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		self.assertFalse(self.is_unread(deal))
+
+	def test_mail_from_before_it_shipped_or_before_the_account_is_read(self):
+		deal = self.deal()
+		_mail(DEAL, deal.name)
+		self.unread_since(hours=1)
+		self.assertFalse(self.is_unread(deal))
+		self.unread_since(hours=-1)
+		self.assertTrue(self.is_unread(deal))
+		frappe.db.set_value("User", "Administrator", "creation", add_to_date(now_datetime(), hours=1), update_modified=False)
+		self.assertFalse(self.is_unread(deal))
+
+	def test_the_start_is_kept_and_a_read_conversation_can_be_deleted(self):
+		self.unread_since(hours=-1)
+		since = frappe.db.get_default(unread.SINCE)
+		unread.start()
+		self.assertEqual(frappe.db.get_default(unread.SINCE), since)
+		deal = self.deal()
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		frappe.delete_doc(DEAL, deal.name)
+		self.assertFalse(frappe.db.exists(DEAL, deal.name))
+
+	def test_only_who_may_read_it_marks_it(self):
+		deal = self.deal()
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			api.mark_read(deal.name, str(now_datetime()))
 
 	def test_a_clerk_is_shown_only_what_they_may_read(self):
 		deal = self.deal()
@@ -156,6 +257,66 @@ class TestConversation(CRMAppCase):
 			api.assign([deal.name], person)
 		api.unassign(deal.name, OTHER)
 		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), CLERK)
+
+	def test_only_remove_me_leaves_it_to_the_others_and_the_last_one_closes_it(self):
+		from ffl_core.api.crm import close_deal
+		from ffl_core.crm import deals, mail
+
+		deal = self.deal()
+		mail.share_with_team(DEAL, deal.name)   # as team mail's deals are: a Closed ToDo each, no assignment
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		on = lambda: {p["user"] for p in conversations._people(conversations._assignees(frappe.db.get_value(DEAL, deal.name, "_assign")))}  # noqa: E731
+		state = lambda: frappe.db.get_value(DEAL, deal.name, ["status", "deal_owner"])  # noqa: E731
+		open_stage = state()[0]
+		frappe.set_user(CLERK)
+		self.assertEqual(close_deal(deal.name, only_me=True), open_stage)
+		self.assertEqual((on(), state()), ({OTHER}, (open_stage, OTHER)))
+		self.assertEqual(close_deal(deal.name, only_me=True), open_stage, "already off it: nothing closes")
+		self.assertEqual((on(), state()), ({OTHER}, (open_stage, OTHER)))
+		frappe.set_user(OTHER)
+		self.assertEqual(close_deal(deal.name, only_me=True), deals.DONE)
+		frappe.set_user("Administrator")
+		deals.reopen(deal.name)
+		self.assertEqual((on(), state()[1]), ({OTHER}, OTHER), "who left does not come back with it")
+
+	def test_someone_assigned_again_while_it_was_closed_is_on_it_once(self):
+		from ffl_core.api.crm import close_deal
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		held = lambda: sorted(frappe.get_all("ToDo", filters={"reference_type": DEAL, "reference_name": deal.name,  # noqa: E731
+			"status": "Open"}, pluck="allocated_to"))
+		for again in (True, False):   # the second round: two marked ToDos of one person
+			close_deal(deal.name)
+			if again:
+				api.assign([deal.name], CLERK)
+			api.reopen(deal.name)
+			self.assertEqual(held(), sorted([CLERK, OTHER]))
+		frappe.set_user(CLERK)
+		close_deal(deal.name, only_me=True)
+		self.assertEqual(held(), [OTHER])
+
+	def test_only_remove_me_is_refused_on_what_one_may_not_change(self):
+		from ffl_core.api.crm import close_deal
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			close_deal(deal.name, only_me=True)
+
+	def test_close_for_everyone_takes_it_off_everyone(self):
+		from ffl_core.api.crm import close_deal
+		from ffl_core.crm import deals
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		frappe.set_user(CLERK)
+		self.assertEqual(close_deal(deal.name), deals.DONE)
+		self.assertFalse(frappe.db.exists("ToDo", {"reference_type": DEAL, "reference_name": deal.name, "status": "Open"}))
 
 	def test_a_clerk_takes_everyone_off_what_only_their_assignment_showed_them(self):
 		deal = self.deal()

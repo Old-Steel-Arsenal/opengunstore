@@ -18,6 +18,13 @@ CHANGE_CURSOR_HOOK = "gunshop_catalog_change_cursors"
 
 
 class DataServiceSettings(Document):
+	def onload(self):
+		"""Catalog source shows only where Local is an answer: the extension that keeps a
+		local catalog is on, or the site is set to Local already."""
+		from ffl_integrations.distributor import local_catalog
+
+		self.set_onload("local_catalog", local_catalog.is_local() or local_catalog.provider() is not None)
+
 	def validate(self):
 		self.endpoint = (self.endpoint or "").strip().rstrip("/")
 		self.client_id = (self.client_id or "").strip()
@@ -44,6 +51,11 @@ class DataServiceSettings(Document):
 			frappe.throw(frappe._("Switching this site from a Data Service to the local catalog is not "
 				"supported yet. The local catalog is for new installs. Found: {0}.").format(
 				", ".join(blocking)))
+		else:
+			from ffl_integrations.distributor import local_catalog
+
+			if local_catalog.provider() is None:
+				frappe.throw(local_catalog.missing_message())
 
 	def on_update(self):
 		if self.flags.pop("switching_to_service", None):
@@ -114,12 +126,10 @@ def test_connection() -> dict:
 	    System Manager.
 	"""
 	frappe.only_for("System Manager")
-	from ffl_integrations.catalog_local import is_local
 	from ffl_integrations.data_service import client
-	from ffl_integrations.distributor import remote_catalog
+	from ffl_integrations.distributor import local_catalog, remote_catalog
 
-	local = is_local()
-
+	local = local_catalog.is_local()
 	codes = [r.provider for r in frappe.get_all("Distributor", filters={"enabled": 1},
 		fields=["provider"], order_by="priority asc")] or ["rsr"]
 	checks, contract, error = [], "", ""

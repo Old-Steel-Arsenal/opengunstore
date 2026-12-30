@@ -32,7 +32,8 @@
  ],
  "fields": [
   {"fieldname": "tab_connection", "fieldtype": "Tab Break", "label": "Connection"},
-  {"fieldname": "section_catalog_source", "fieldtype": "Section Break"},
+  {"fieldname": "section_catalog_source", "fieldtype": "Section Break",
+   "depends_on": "eval:doc.__onload && doc.__onload.local_catalog"},
   {"fieldname": "catalog_source", "fieldtype": "Select", "label": "Catalog source", "options": "Data Service\nLocal", "default": "Data Service",
    "description": "Local is experimental and only for a new site."},
   {"fieldname": "section_connection", "fieldtype": "Section Break"},
@@ -64,7 +65,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-26 18:00:00",
+ "modified": "2026-12-27 12:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Data Service Settings",

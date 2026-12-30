@@ -216,9 +216,6 @@ after_install = [
 	# names right now — a Payment Entry reads its bank account off the MODE, so
 	# without that pass changing the setting would be decorative.
 	"ffl_integrations.gunbroker.setup.ensure",
-	# The local catalog's dc_* tables + the `catalog` queue: a fresh install marks
-	# patches done without running them.
-	"ffl_integrations.catalog_local.schema.ensure",
 ]
 after_migrate = [
 	"ffl_integrations.payments.setup.ensure_mode_of_payment",
@@ -234,10 +231,6 @@ after_migrate = [
 	# names right now — a Payment Entry reads its bank account off the MODE, so
 	# without that pass changing the setting would be decorative.
 	"ffl_integrations.gunbroker.setup.ensure",
-	# The local catalog's dc_* tables (CREATE TABLE IF NOT EXISTS) and the
-	# `catalog` queue in common_site_config — kept on every migrate, not only by
-	# the create patch, so a restored or hand-edited site heals.
-	"ffl_integrations.catalog_local.schema.ensure",
 ]
 
 # Uninstallation
@@ -657,9 +650,6 @@ scheduler_events = {
 			# product category changes. Mode on Data Service Settings › Categories;
 			# Off is a no-op.
 			"ffl_integrations.catalog_master.scheduled",
-			# Local catalog (Data Service Settings › Catalog source = Local): queue
-			# each due distributor lane on the `catalog` queue. A no-op otherwise.
-			"ffl_integrations.catalog_local.sync.tick",
 		],
 		# A model's sale window opens or closes at midnight with no Item save to
 		# say so; five minutes after ffl_core's daily sale-price refresh.

@@ -863,10 +863,13 @@ class TestPendingRow(_FulfillmentCase):
 	def test_a_licence_is_checked_once_its_atf_record_has_an_expiry(self):
 		order = self._dealer_order("9-99-123-01-8E-54321")
 		later = frappe.utils.add_days(frappe.utils.nowdate(), 30)
-		for record, checked in (({}, False), ({"expiry_date": None}, False), ({"expiry_date": later}, True)):
+		undated = {"licensee_name": "RIVERBEND ARMS", "expiry_date": None}   # eZ Check no longer lists it
+		for collector, record, checked, expired in ((0, {}, False, False), (0, {"expiry_date": later}, True, False),
+				(0, undated, False, True), (1, undated, False, False)):
+			order.is_cr_transfer = collector
 			with patch.object(fulfillment, "ffl_premise", return_value=frappe._dict(record)):
 				row = self._row(order)
-			self.assertEqual((row["ffl_checked"], row["ffl_expired"]), (checked, False), record)
+			self.assertEqual((row["ffl_checked"], row["ffl_expired"]), (checked, expired), (collector, record))
 
 	def test_a_corrected_licence_does_not_borrow_the_old_dealers_name(self):
 		row = self._row(self._dealer_order("8-88-222-01-8E-11111"))

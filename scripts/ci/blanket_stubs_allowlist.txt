@@ -52,8 +52,6 @@ apps/ffl_core/ffl_core/tests/test_web_hold.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_card_on_file.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_card_processor_seam.py  2
 apps/ffl_integrations/ffl_integrations/tests/test_card_readers.py  1
-apps/ffl_integrations/ffl_integrations/tests/test_catalog_local.py  4
-apps/ffl_integrations/ffl_integrations/tests/test_catalog_local_lipseys.py  2
 apps/ffl_integrations/ffl_integrations/tests/test_counter_cancel_guard.py  3
 apps/ffl_integrations/ffl_integrations/tests/test_counter_dropship_complete.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_counter_dropship_route.py  14

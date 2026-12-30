@@ -19,7 +19,7 @@ provider's health line instead of blanking the page.
 
 **Permissions:** Hub read roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:41`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:40`</sub>
 
 ## `reorder`
 
@@ -40,7 +40,7 @@ priority that may collide with the new ones.
 
 **Permissions:** Hub write roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:192`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:191`</sub>
 
 ## `sync_now`
 
@@ -59,7 +59,7 @@ feed file is refused as on a scheduled run.
 
 **Returns:** {enqueued: [lane sources], deduplicated: [lane sources already queued or running], worker_running}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:247`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:246`</sub>
 
 ## `test_connection`
 
@@ -80,7 +80,7 @@ Read-role gated: it is a diagnostic with no order-side effects
 
 **Permissions:** Hub read roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:224`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:223`</sub>
 
 ## `toggle_flag`
 
@@ -104,4 +104,4 @@ but User Permissions are honoured).
 
 **Permissions:** Hub write roles + doc-level write check.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:164`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/hub.py:163`</sub>

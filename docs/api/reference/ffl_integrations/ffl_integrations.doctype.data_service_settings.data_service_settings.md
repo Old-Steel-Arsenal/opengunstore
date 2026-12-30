@@ -19,4 +19,4 @@ Local), recording the contract version on the Status tab.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:105`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:117`</sub>

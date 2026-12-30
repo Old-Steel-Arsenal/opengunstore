@@ -33,14 +33,14 @@ def houses(*, dropship_only=False) -> list:
 	provider has no remote catalog, is not in the site's product catalog: its
 	offers here would be another account's, or none. With the local catalog the
 	endpoint override does not apply: every house is read from this site."""
-	from ffl_integrations.catalog_local import is_local
+	from ffl_integrations.distributor import local_catalog
 	from ffl_integrations.distributor.api import get_providers, has_remote_catalog
 
 	filters = {"enabled": 1}
 	if dropship_only:
 		filters["dropship_enabled"] = 1
 	registry = get_providers()
-	local = is_local()
+	local = local_catalog.is_local()
 	return [d for d in frappe.get_all("Distributor", filters=filters,
 			fields=["name", "provider", "catalog_endpoint"], order_by="priority asc, modified asc")
 		if (local or not (d.catalog_endpoint or "").strip())

@@ -260,11 +260,13 @@ Declarable only by an extension whose manifest has `first_party` (lint). They de
 |---|---|---|
 | `distributor_stock_source` | `(item_code) -> int \| None`: website quantity of a drop-ship listed product; first non-None wins | the store's own stock; a failure raises and that listing is left as it is |
 | `distributor_stock_batch` | `(item_codes: list) -> context manager \| None`: held open around the WooCommerce reconcile's Pass 1 so `distributor_stock_source` can batch reads; must not change answers | logged, pass runs unbatched |
+| `distributor_unit_costs` | `(item_codes: list) -> {item_code: float \| None}`: what the distributor that ships each product charges per unit, freight left out; None = not known, and a product the store ships is left out of the answer | the store's own stock cost; a failure fails that cost sync, and a new product is listed without a cost |
 | `dropship_source_for_item` | `(item_code, *, lead=True) -> {distributor, sku, fulfillment_mode, lead_days} \| None` | the store ships it (lane `local`); on failure a listing push goes on without the source (logged), an incoming order raises |
 | `distributor_web_price` | `(item_code) -> float \| None`: website price | `Item.standard_rate`; a failure raises into the push |
 | `map_mode_for_item` | `(item_code, brand) -> str`; the answer `Always show in cart` also rides an Item with no MAP (empty `_osa_map_price`), so the storefront hides its price | `MAP is minimum price`; a failure raises into the push |
 | `distributor_listing_push_failed` | `(item_code, site, error)` | logged |
 | `woo_order_cancelled` | `(woo_online_order_name)` | logged; the order stays cancelled |
+| `gunshop_local_catalog` | `() -> provider \| None`: the catalog of a site set to **Catalog source** = Local. `backend()` answers the reads of `remote_catalog` in the shapes of `tests/catalog_stub.CatalogStub`; `status()`, `lane_health(house)` and `sync_now(house)` serve the Distributors page; `feed_checks(house)` adds Test Connection rows; `credentials_saved(house)` hears a saved login. First non-None wins | the site has no catalog (`catalog` is off) and the Distributors page says what to install; a failure is logged and counts as no provider |
 | `override_whitelisted_methods` | Frappe's hook, `{old path: new path}`: only to keep an endpoint that moved from the core into the extension answering at its old path | — |
 | `auth_hooks` | Frappe's hook: authenticates a request | — |
 

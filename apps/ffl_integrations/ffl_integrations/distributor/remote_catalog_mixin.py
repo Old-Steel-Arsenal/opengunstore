@@ -18,9 +18,7 @@ from typing import Optional
 
 def remote_normalised(r: dict) -> dict:
 	"""Service OfferFull → the frozen NormalizedRow shape.
-	unorderable = discontinued OR status Deleted."""
-	from ffl_integrations.catalog_local.store import is_deleted
-
+	unorderable = discontinued OR status Deleted, whatever its case."""
 	return {
 		"sku": r["sku"], "upc": r["upc"] or "",
 		"manufacturer": r["manufacturer"], "model": r["model"],
@@ -30,7 +28,7 @@ def remote_normalised(r: dict) -> dict:
 		"dropship_blocked": bool(r["dropship_blocked"]),
 		"vendor_approval_required": bool(r["vendor_approval_required"]),
 		"image_url": r["image_url"] or "",
-		"discontinued": bool(r["discontinued"]) or is_deleted(r.get("status_flag")),
+		"discontinued": bool(r["discontinued"]) or str(r.get("status_flag") or "").strip().lower() == "deleted",
 		# The service's class (`pricing.PRODUCT_CLASSES`) from the house's own
 		# department code — the one class table; the POS keeps none of its own.
 		"product_class": r.get("product_class") or "",

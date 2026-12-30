@@ -216,6 +216,9 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 	# the same record answers the expiry badge and the ship-to preview.
 	ffl = _ffl_record(order)
 	expiry, expired = _ffl_expiry(ffl)
+	# A dealer's record with no date: eZ Check no longer lists it, and Dispose refuses it. A collector's
+	# date is typed in at Dispose.
+	expired = expired or (bool(ffl) and not expiry and not order.is_cr_transfer)
 	# Model-level units: one line per unit, each needing a named gun before Dispose.
 	# Gone once the order has shipped (the guns are on the bound book by then).
 	assign_units, assign_candidates = ([], {}) if (order.order_status or "") == "Transferred" \

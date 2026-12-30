@@ -53,8 +53,7 @@ _AI_WARNING_KEY = "ffl_capability_ai_hook_failed"
 # One sentence per capability; the desk's notice component (ffl_core
 # public/js/capability_notice.js) carries the same words.
 MESSAGES = {
-	CATALOG: "Distributor catalog is not set up. Set it up in Data Service Settings "
-		"(Catalog source offers Local).",
+	CATALOG: "Distributor catalog is not set up. Set it up in Data Service Settings.",
 	CATEGORY_TREE: "The category tree comes from the Data Service, which is not set up "
 		"on this site (Data Service Settings).",
 	FFL_NATIONAL_SEARCH: "National FFL search is not set up: only this store's FFL "
@@ -110,7 +109,7 @@ def capability(name: str, *, house=_SITE) -> str:
 	if name in (EXTENSION_UPDATES, FFL_NATIONAL_SEARCH):
 		return _tri(service, DATA_SERVICE)
 	# Catalog source is read live (frappe's own single-value cache): cheap, and a
-	# test that patches catalog_local.is_local sees it. Unreadable: unknown. Tests:
+	# test that patches local_catalog.is_local sees it. Unreadable: unknown. Tests:
 	# an installed catalog stub stands in for a configured Data Service.
 	local = _local()
 	if local is None:
@@ -121,7 +120,7 @@ def capability(name: str, *, house=_SITE) -> str:
 		return OFF if local else _tri(service, DATA_SERVICE)
 	# CATALOG
 	if local:
-		return LOCAL
+		return LOCAL if _input("local_catalog", _local_catalog) else OFF
 	if house is _SITE:
 		if service is True:
 			return DATA_SERVICE
@@ -146,6 +145,10 @@ def is_off(name: str, **kwargs) -> bool:
 
 
 def message(name: str) -> str:
+	if name == CATALOG and _local():
+		from ffl_integrations.distributor import local_catalog
+
+		return local_catalog.missing_message()
 	return frappe._(MESSAGES.get(name) or "{0} is not set up.").format(name)
 
 
@@ -256,9 +259,16 @@ def _test_stub() -> bool:
 
 def _local() -> bool | None:
 	"""Catalog source = Local; None when it cannot be read (unknown, not "no")."""
-	from ffl_integrations.catalog_local import is_local
+	from ffl_integrations.distributor import local_catalog
 
-	return is_local(strict=True)
+	return local_catalog.is_local(strict=True)
+
+
+def _local_catalog() -> bool:
+	"""The extension that keeps a local catalog is installed and on."""
+	from ffl_integrations.distributor import local_catalog
+
+	return local_catalog.provider() is not None
 
 
 def _secret_stored(doctype: str, name: str, field: str) -> bool:

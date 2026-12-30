@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import add_days, add_to_date, flt, now_datetime, nowdate
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.tests.test_preorder_handover import _gun_in, _serial, _units_in
@@ -556,6 +556,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 
 
 _DEALER = "1-99-888-01-2D-09999"
+_UNSEEN_DEALER = "1-99-888-01-2D-09996"   # no ATF FFL Record
 
 
 class _ShelfOrder(_Web):
@@ -740,11 +741,76 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
 		for expiration in ("9C", add_days(nowdate(), 365)):      # what WooCommerce says is not a check of ours
 			frappe.db.set_value("Woo Online Order", order, "ffl_expiration", expiration)
-			self._set_ffl(order, number=_DEALER)
+			self._set_ffl(order, number=_UNSEEN_DEALER)
 			card = self._card(order)
 			self.assertEqual((card["ffl_checked"], card["ffl_expired"], card["stage"]), (False, False, "ready_ship"))
 			self._set_ffl(order, number=_DEALER, record=_DEALER)
 			self.assertTrue(self._card(order)["ffl_checked"])
+
+	def _record(self, number: str, expiry) -> str:
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": number, "licensee_name": "TEST LICENSEE",
+			"expiry_date": expiry}).insert(ignore_permissions=True, ignore_if_duplicate=True)
+		return number
+
+	def test_a_license_this_store_already_holds_a_record_of_is_read_from_it(self):
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		self._set_ffl(order, number=_DEALER)
+		card = self._card(order)
+		self.assertEqual((card["ffl_checked"], card["ffl_expired"], card["stage"]), (True, False, "ready_ship"))
+		self._set_ffl(order, number=self._record("1-99-888-01-2D-09995", add_days(nowdate(), -1)))
+		card = self._card(order)
+		self.assertEqual((card["ffl_expired"], card["stage"]), (True, "blocked"))
+
+	def test_a_collectors_record_from_an_earlier_order_does_not_check_this_one(self):
+		collector = self._record("9-99-888-03-2D-09998", add_days(nowdate(), 365))
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		self._set_ffl(order, number=collector)
+		self.assertFalse(self._card(order)["ffl_checked"])
+
+	def _looked_up(self, act) -> list[str]:
+		with patch("frappe.enqueue") as enqueue:
+			act()
+		return [c.kwargs["ffl_number"] for c in enqueue.call_args_list if "ffl_number" in c.kwargs]
+
+	def test_a_new_license_on_an_open_order_is_looked_up_once(self):
+		(gun,) = self._guns(1)
+		name = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+
+		def save(number):
+			order = frappe.get_doc("Woo Online Order", name)
+			order.ffl_license = number
+			order.save(ignore_permissions=True)
+
+		self.assertEqual(self._looked_up(lambda: save(_UNSEEN_DEALER)), [_UNSEEN_DEALER])
+		self.assertEqual(self._looked_up(lambda: save(_UNSEEN_DEALER)), [], "saved again, same license")
+		for number, checked, asked in (
+				("1-99-888-01-2D-09994", add_to_date(now_datetime(), hours=-1), False),
+				("1-99-888-01-2D-09993", add_to_date(now_datetime(), days=-2), True),
+				("1-99-888-01-2D-09992", None, True)):
+			frappe.db.set_value("ATF FFL Record", self._record(number, add_days(nowdate(), 365)),
+				"live_verified_at", checked)
+			self.assertEqual(self._looked_up(lambda n=number: save(n)), [number] if asked else [], checked)
+		self.assertEqual(self._looked_up(lambda: save("9-99-888-03-2D-09997")), [], "a collector is never listed")
+
+	def test_the_daily_retry_asks_about_open_orders_not_checked_since_they_last_changed(self):
+		from ffl_woo_sync.woocommerce.fulfillment import lookup_missing_dealers
+
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		self._set_ffl(order, number=_UNSEEN_DEALER)
+		self.assertEqual(self._looked_up(lookup_missing_dealers).count(_UNSEEN_DEALER), 1)
+		number = self._record("1-99-888-01-2D-09991", add_days(nowdate(), 365))
+		self._set_ffl(order, number=number)
+		frappe.db.set_value("Woo Online Order", order, {"creation": add_to_date(now_datetime(), days=-20),
+			"modified": add_to_date(now_datetime(), days=-5)}, update_modified=False)
+		for days, asked in ((-9, True), (-3, False)):   # before the order's last change; after it
+			frappe.db.set_value("ATF FFL Record", number, "live_verified_at", add_to_date(now_datetime(), days=days))
+			self.assertEqual(number in self._looked_up(lookup_missing_dealers), asked, days)
+		self._set_ffl(order, number=_UNSEEN_DEALER)
+		frappe.db.set_value("Woo Online Order", order, "order_status", "Transferred")
+		self.assertNotIn(_UNSEEN_DEALER, self._looked_up(lookup_missing_dealers))
 
 	def test_the_gun_on_the_unit_waits_while_woocommerce_names_one_that_was_refused(self):
 		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial

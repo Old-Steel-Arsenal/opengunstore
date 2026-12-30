@@ -54,12 +54,12 @@ class DistributorHubApp {
 		const d = this.data;
 		const $cards = this.$body.find('.cards').empty();
 		// No distributor catalog on this site: one notice, not an error on every card.
-		if ((d.capabilities || {}).catalog === 'off' && window.ffl && ffl.capabilities) {
+		const local = d.catalog_local || {};   // its own warning says what is missing
+		if ((d.capabilities || {}).catalog === 'off' && !local.local && window.ffl && ffl.capabilities) {
 			$(`<div style="margin-bottom:12px">${ffl.capabilities.notice('catalog')}</div>`).appendTo($cards);
 		}
-		const warning = (d.catalog_local || {}).warning;
-		if (warning) {
-			$('<p class="warn"></p>').text(warning).appendTo($cards);
+		if (local.warning) {
+			$('<p class="warn"></p>').text(local.warning).appendTo($cards);
 		}
 		if (!d.distributors.length) {
 			$cards.append(`<p class="text-muted">${__('No distributors.')}</p>`);
