@@ -80,6 +80,7 @@ def _shelf_cost(item) -> float | None:
 		owned = [_gun_cost(row) for row in rows if not row.is_consignment]
 		if not owned:
 			return 0.0
+		# One gun without a cost, a free one included, and the average says nothing.
 		return flt(sum(owned) / len(owned), 2) if all(owned) else None
 	skip = custody_warehouse_names() | consignment_warehouse_names()
 	bins = [b for b in frappe.get_all("Bin", filters={"item_code": item.name, "actual_qty": [">", 0]},
@@ -206,13 +207,20 @@ def sync_costs(site: str = "retail") -> dict:
 	for parent in dict.fromkeys(row["parent"] for row in rows if row["parent"]):
 		try:
 			variations = client.list_variations(parent)
-			for row in rows:
-				if row["parent"] == parent and differs(row, variations.get(row["product_id"])):
-					_push_with_retry(lambda row=row: client.update_variation(parent, row["product_id"],
-						payload(row["cost"])), resend=True)
-					written += 1
 		except (WooCommerceError, requests.RequestException) as exc:
 			errors.append(f"{parent}: {str(exc)[:200]}")
+			continue
+		for row in rows:
+			if row["parent"] != parent or not differs(row, variations.get(row["product_id"])):
+				continue
+			body = payload(row["cost"])
+			# Its own cost is the whole cost, never added to the parent's.
+			body["cost_of_goods_sold"]["defined_value_is_additive"] = False
+			try:
+				_push_with_retry(lambda: client.update_variation(parent, row["product_id"], body), resend=True)
+				written += 1
+			except (WooCommerceError, requests.RequestException) as exc:
+				errors.append(f"{row['product_id']}: {str(exc)[:200]}")
 	if errors:
 		frappe.log_error(title="Woo product cost sync: some products failed", message="\n".join(errors[:50]))
 	return {"written": written, "errors": errors}

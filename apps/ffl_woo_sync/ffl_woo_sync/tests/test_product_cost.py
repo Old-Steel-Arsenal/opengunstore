@@ -214,15 +214,33 @@ class ANewListing(CostCase):
 
 
 class Variations(CostCase):
-	def test_a_variation_is_written_under_its_parent(self):
+	def setUp(self):
+		super().setUp()
 		self.feature_on()
-		variant, template = self.make_item("VAR"), self.make_item("TPL")
-		self.receive(variant, 8)
-		parent = self.list_item(template, type="variable")
-		frappe.db.set_value("Item", template, "has_variants", 1)
-		pid = self.store.add(variant, parent)
-		frappe.db.set_value("Item", variant, {"variant_of": template, "woo_product_id": str(pid), "woo_listed": 1})
+		self.template = self.make_item("TPL")
+		self.parent = self.list_item(self.template, type="variable")
+		frappe.db.set_value("Item", self.template, "has_variants", 1)
+
+	def variant(self, code, rate):
+		item = self.make_item(code)
+		self.receive(item, rate)
+		pid = self.store.add(item, self.parent)
+		frappe.db.set_value("Item", item, {"variant_of": self.template, "woo_product_id": str(pid), "woo_listed": 1})
+		return pid
+
+	def test_one_refused_variation_does_not_stop_the_others(self):
+		refused, other = self.variant("A", 8), self.variant("B", 9)
+		self.store.on_request = lambda method, path, *a: (400, {"code": "x", "message": "boom"}) \
+			if method == "PUT" and path.endswith(f"/{refused}") else None
+		result = self.sync()
+		self.assertEqual((result["written"], len(result["errors"])), (1, 1))
+		self.assertIn(str(refused), result["errors"][0])
+		self.assertEqual(self.on_store(other), 9.0)
+
+	def test_a_variation_is_written_under_its_parent(self):
+		pid, parent = self.variant("VAR", 8), self.parent
 		self.assertEqual(self.sync()["written"], 1)
 		self.assertEqual([(m, p) for m, p, _ in self.store.writes], [("PUT", f"products/{parent}/variations/{pid}")])
 		self.assertEqual(self.on_store(pid), 8.0)
+		self.assertIs(self.store.products[pid]["cost_of_goods_sold"]["defined_value_is_additive"], False)
 		self.assertEqual(self.sync()["written"], 0)
