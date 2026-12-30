@@ -549,6 +549,7 @@ def list_pending_web_orders() -> list[dict]:
 			else:
 				msg = _("This antique is awaiting its serial. Enter it on the WooCommerce order.")
 			serial_errors.append({"item_code": sr.item_code, "error": msg})
+		o.atf_ffl_record = _ffl_record_on_file(o)
 		expiry, expired = _ffl_status(o)
 		is_cr = is_cr_license(o.ffl_license or "")
 		store_pickup = o.name in pickup_names
@@ -581,7 +582,7 @@ def list_pending_web_orders() -> list[dict]:
 			"destination_ffl_name": o.ffl_business_name or o.atf_ffl_record or o.ffl_license,
 			"ffl_expiry_date": expiry,
 			"ffl_expired": expired,
-			# Dispose looks the license up. Until then only WooCommerce vouches for it.
+			# With no record only WooCommerce vouches for the license.
 			"ffl_checked": bool(o.atf_ffl_record),
 			# A gun to transfer and nobody to transfer it to: Dispose refuses.
 			"ffl_missing": bool(actionable_rows) and not (o.atf_ffl_record or o.ffl_license),
@@ -1118,14 +1119,33 @@ def _resolve_and_validate_ffl(order) -> str:
 	return dest
 
 
+def _ffl_record_on_file(o) -> str:
+	"""The ATF FFL Record a card reads: the one Dispose resolved, or the one this store already holds for the
+	license. A collector's (Type 03) is read off the license again on every order, and our own ships nowhere."""
+	if o.atf_ffl_record:
+		return o.atf_ffl_record
+	number = (o.ffl_license or "").strip()
+	if not number or is_cr_license(number) or is_own_license(number):
+		return ""
+	return frappe.db.exists("ATF FFL Record", number) or ""
+
+
+def lookup_missing_dealers() -> None:
+	"""Daily: queue the lookup for every open order whose dealer has no record (an eZ Check outage, or an
+	order older than the lookup at intake)."""
+	from ffl_core.compliance.dealer_transfer import queue_ffl_lookup
+
+	for number in frappe.get_all("Woo Online Order", pluck="ffl_license", distinct=True, filters={
+			"order_status": "Pending Fulfillment", "ffl_license": ["is", "set"],
+			"atf_ffl_record": ["is", "not set"]}):
+		queue_ffl_lookup(number)
+
+
 def _ffl_status(o) -> tuple[object, bool]:
-	"""(expiry_date, expired) for the list display. Uses the resolved ATF FFL
-	Record when present; otherwise the flat ffl_expiration text best-effort
+	"""(expiry_date, expired) for the list display. Uses the ATF FFL Record
+	when there is one; otherwise the flat ffl_expiration text best-effort
 	(ATF date codes like '7C' aren't parseable → expiry unknown, not expired —
-	the dispose step resolves + gates it for real). "Unresolved" is every web
-	order's normal state at listing time and nothing reads it, so it is not a
-	row key (an earlier `ffl_unverified` flag blocked the whole web queue
-	under a false "expired" hint before anything consumed it honestly)."""
+	the dispose step resolves + gates it for real)."""
 	if o.atf_ffl_record:
 		exp = frappe.db.get_value("ATF FFL Record", o.atf_ffl_record, "expiry_date")
 		if exp:

@@ -358,6 +358,10 @@ catalog_category_store_mirror = ["ffl_woo_sync.woocommerce.categories.mirror_sto
 catalog_category_recategorize = ["ffl_woo_sync.woocommerce.categories.recategorize"]
 
 scheduler_events = {
+    "daily": [
+        # A receiving dealer's license whose ATF lookup was lost, retried while the order is open.
+        "ffl_woo_sync.woocommerce.fulfillment.lookup_missing_dealers",
+    ],
     "cron": {
         # Drop-ship status events the shop did not acknowledge (an outage on
         # either side) are re-posted hourly; no-op unless a store has the
