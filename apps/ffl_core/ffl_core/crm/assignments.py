@@ -92,11 +92,16 @@ def _apply(doc, close: bool) -> None:
 
 
 def set_assignments(doctype: str, name: str, close: bool) -> list[str]:
-	"""Close the record's Open assignments (and mark them), or reopen the ones marked. Returns the
-	ToDos changed."""
+	"""Close the record's Open assignments (and mark them), or reopen the ones marked: one a person, none for
+	someone assigned again while it was closed. Returns the ToDos changed."""
 	filters = {"reference_type": doctype, "reference_name": name}
 	filters.update({"status": "Open"} if close else {"status": "Closed", MARK: 1})
-	todos = frappe.get_all("ToDo", filters=filters, pluck="name")
+	rows = frappe.get_all("ToDo", filters=filters, fields=["name", "allocated_to"], order_by="creation asc")
+	if not close:
+		have = set(frappe.get_all("ToDo", filters={"reference_type": doctype, "reference_name": name, "status": "Open"},
+			pluck="allocated_to"))
+		rows = {r.allocated_to: r for r in rows if r.allocated_to not in have}.values()
+	todos = [r.name for r in rows]
 	if not todos:
 		return []
 	frappe.db.set_value("ToDo", {"name": ["in", todos]}, {"status": "Closed" if close else "Open", MARK: int(close)})

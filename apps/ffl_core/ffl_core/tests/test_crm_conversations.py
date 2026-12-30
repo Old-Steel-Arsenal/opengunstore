@@ -179,6 +179,24 @@ class TestConversation(CRMAppCase):
 		deals.reopen(deal.name)
 		self.assertEqual((on(), state()[1]), ({OTHER}, OTHER), "who left does not come back with it")
 
+	def test_someone_assigned_again_while_it_was_closed_is_on_it_once(self):
+		from ffl_core.api.crm import close_deal
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		held = lambda: sorted(frappe.get_all("ToDo", filters={"reference_type": DEAL, "reference_name": deal.name,  # noqa: E731
+			"status": "Open"}, pluck="allocated_to"))
+		for again in (True, False):   # the second round: two marked ToDos of one person
+			close_deal(deal.name)
+			if again:
+				api.assign([deal.name], CLERK)
+			api.reopen(deal.name)
+			self.assertEqual(held(), sorted([CLERK, OTHER]))
+		frappe.set_user(CLERK)
+		close_deal(deal.name, only_me=True)
+		self.assertEqual(held(), [OTHER])
+
 	def test_only_remove_me_is_refused_on_what_one_may_not_change(self):
 		from ffl_core.api.crm import close_deal
 
