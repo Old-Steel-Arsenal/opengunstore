@@ -235,6 +235,66 @@ class TestConversation(CRMAppCase):
 		api.unassign(deal.name, OTHER)
 		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), CLERK)
 
+	def test_only_remove_me_leaves_it_to_the_others_and_the_last_one_closes_it(self):
+		from ffl_core.api.crm import close_deal
+		from ffl_core.crm import deals, mail
+
+		deal = self.deal()
+		mail.share_with_team(DEAL, deal.name)   # as team mail's deals are: a Closed ToDo each, no assignment
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		on = lambda: {p["user"] for p in conversations._people(conversations._assignees(frappe.db.get_value(DEAL, deal.name, "_assign")))}  # noqa: E731
+		state = lambda: frappe.db.get_value(DEAL, deal.name, ["status", "deal_owner"])  # noqa: E731
+		open_stage = state()[0]
+		frappe.set_user(CLERK)
+		self.assertEqual(close_deal(deal.name, only_me=True), open_stage)
+		self.assertEqual((on(), state()), ({OTHER}, (open_stage, OTHER)))
+		self.assertEqual(close_deal(deal.name, only_me=True), open_stage, "already off it: nothing closes")
+		self.assertEqual((on(), state()), ({OTHER}, (open_stage, OTHER)))
+		frappe.set_user(OTHER)
+		self.assertEqual(close_deal(deal.name, only_me=True), deals.DONE)
+		frappe.set_user("Administrator")
+		deals.reopen(deal.name)
+		self.assertEqual((on(), state()[1]), ({OTHER}, OTHER), "who left does not come back with it")
+
+	def test_someone_assigned_again_while_it_was_closed_is_on_it_once(self):
+		from ffl_core.api.crm import close_deal
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		held = lambda: sorted(frappe.get_all("ToDo", filters={"reference_type": DEAL, "reference_name": deal.name,  # noqa: E731
+			"status": "Open"}, pluck="allocated_to"))
+		for again in (True, False):   # the second round: two marked ToDos of one person
+			close_deal(deal.name)
+			if again:
+				api.assign([deal.name], CLERK)
+			api.reopen(deal.name)
+			self.assertEqual(held(), sorted([CLERK, OTHER]))
+		frappe.set_user(CLERK)
+		close_deal(deal.name, only_me=True)
+		self.assertEqual(held(), [OTHER])
+
+	def test_only_remove_me_is_refused_on_what_one_may_not_change(self):
+		from ffl_core.api.crm import close_deal
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			close_deal(deal.name, only_me=True)
+
+	def test_close_for_everyone_takes_it_off_everyone(self):
+		from ffl_core.api.crm import close_deal
+		from ffl_core.crm import deals
+
+		deal = self.deal()
+		api.assign([deal.name], OTHER)
+		api.assign([deal.name], CLERK)
+		frappe.set_user(CLERK)
+		self.assertEqual(close_deal(deal.name), deals.DONE)
+		self.assertFalse(frappe.db.exists("ToDo", {"reference_type": DEAL, "reference_name": deal.name, "status": "Open"}))
+
 	def test_a_clerk_takes_everyone_off_what_only_their_assignment_showed_them(self):
 		deal = self.deal()
 		api.assign([deal.name], CLERK)

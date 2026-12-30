@@ -26,6 +26,11 @@ A bold conversation on a blue row has a customer's message you have not opened. 
 
 Reply, **Open order**, **Hold guns** and **Add want** are on the conversation. They work as in [Open an order from a CRM deal](open-an-order-from-a-deal.md) and [Hold a gun for a deal](hold-a-gun-for-a-deal.md).
 
+**Close** ends a conversation for everyone on it. The customer's next mail opens it again. When you share it with someone, **Close** asks:
+
+- **Close for everyone** ends it.
+- **Only remove me** takes you off and leaves it open for the others. If it was yours, one of them owns it now.
+
 Reports and the task list are in the CRM only.
 
 ## For managers

@@ -16,7 +16,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_fullname
 
 from ffl_core.crm import customer as deal_customer
-from ffl_core.crm import deals, holds, mail, pos_link_on, sell_requests
+from ffl_core.crm import conversations, deals, holds, mail, pos_link_on, sell_requests
 from ffl_core.crm import setup as crm_setup
 from ffl_core.roles import CRM_ROLES
 
@@ -88,17 +88,21 @@ def try_mail_route(communication: str, staff: list | str | None = None) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def close_deal(deal: str) -> str:
+def close_deal(deal: str, only_me: bool = False) -> str:
 	"""Close a deal's conversation: nothing left to answer, no sale won or lost. Its stage becomes Done,
 	it leaves the Inbox, and the customer's next mail opens it again.
 
 	Args:
 	    deal: The CRM Deal's name.
+	    only_me: Take yourself off it instead, while someone else is assigned: it stays open for them, and
+	        one of them owns it if you did. With nobody else assigned it is closed.
 
 	Returns:
-	    str: The deal's stage now. Refused for a deal already Won or Lost.
+	    str: The deal's stage now: Done when it was closed. Refused for a deal already Won or Lost.
 	"""
 	frappe.only_for(CRM_ROLES)
+	if only_me and conversations.leave(deal):
+		return frappe.db.get_value(deals.DEAL, deal, "status")
 	return _close(deal)
 
 

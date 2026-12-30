@@ -938,16 +938,37 @@ def reply_script_js(doctype: str) -> str:
 
 
 # Close on the Deal page: the conversation is finished (stage Done, crm.deals.DONE) until the customer writes again.
+# Someone who shares it chooses between that and leaving it to the others.
 DEAL_CLOSE_SCRIPT = "OpenGunstore: Deal close"
 _DEAL_CLOSE_JS = """class CRMDeal {
 	onLoad() {
 		if (this.doc.__newDocument || ["%(done)s", "Won", "Lost"].includes(this.doc.status)) return
 		this.actions.push({ label: __("Close"), onClick: () => this.fflClose() })
 	}
-	fflClose() {
-		call("ffl_core.api.crm.close_deal", { deal: this.doc.name })
-			.then(() => window.location.reload())
-			.catch((e) => toast.error(e.messages?.[0] || e.message || __("Something went wrong.")))
+	async fflClose() {
+		const failed = (e) => toast.error(e.messages?.[0] || e.message || __("Something went wrong."))
+		const send = (only_me) => call("ffl_core.api.crm.close_deal", { deal: this.doc.name, only_me })
+			.then((stage) => {
+				// Off it, the record may no longer be theirs to read
+				if (stage === "%(done)s") window.location.reload()
+				else window.location.href = "/crm/deals"
+			}).catch(failed)
+		try {
+			// Asked now: the page does not follow who is assigned
+			const now = await call("frappe.client.get_value", { doctype: "CRM Deal", filters: this.doc.name, fieldname: "_assign" })
+			const on = JSON.parse(now._assign || "[]")
+			const me = decodeURIComponent((window.document.cookie.match(/(?:^|; )user_id=([^;]*)/) || [])[1] || "")
+			if (on.length < 2 || !on.includes(me)) return send(false)
+			createDialog({
+				title: __("Close conversation"),
+				actions: [
+					{ label: __("Close for everyone"), variant: "solid", onClick: (close) => { close(); send(false) } },
+					{ label: __("Only remove me"), onClick: (close) => { close(); send(true) } },
+				],
+			})
+		} catch (e) {
+			failed(e)
+		}
 	}
 }""" % {"done": DONE}
 # Close on the selected rows of a deal list (Conversations, Inbox, My conversations): close_deals.
