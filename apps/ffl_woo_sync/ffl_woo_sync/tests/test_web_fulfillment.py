@@ -794,7 +794,7 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 			self.assertEqual(self._looked_up(lambda n=number: save(n)), [number] if asked else [], checked)
 		self.assertEqual(self._looked_up(lambda: save("9-99-888-03-2D-09997")), [], "a collector is never listed")
 
-	def test_the_daily_retry_asks_about_open_orders_not_checked_since_they_came_in(self):
+	def test_the_daily_retry_asks_about_open_orders_not_checked_since_they_last_changed(self):
 		from ffl_woo_sync.woocommerce.fulfillment import lookup_missing_dealers
 
 		(gun,) = self._guns(1)
@@ -803,9 +803,9 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 		self.assertEqual(self._looked_up(lookup_missing_dealers).count(_UNSEEN_DEALER), 1)
 		number = self._record("1-99-888-01-2D-09991", add_days(nowdate(), 365))
 		self._set_ffl(order, number=number)
-		frappe.db.set_value("Woo Online Order", order, "creation", add_to_date(now_datetime(), days=-5),
-			update_modified=False)
-		for days, asked in ((-9, True), (-3, False)):   # before the order came in; after it
+		frappe.db.set_value("Woo Online Order", order, {"creation": add_to_date(now_datetime(), days=-20),
+			"modified": add_to_date(now_datetime(), days=-5)}, update_modified=False)
+		for days, asked in ((-9, True), (-3, False)):   # before the order's last change; after it
 			frappe.db.set_value("ATF FFL Record", number, "live_verified_at", add_to_date(now_datetime(), days=days))
 			self.assertEqual(number in self._looked_up(lookup_missing_dealers), asked, days)
 		self._set_ffl(order, number=_UNSEEN_DEALER)

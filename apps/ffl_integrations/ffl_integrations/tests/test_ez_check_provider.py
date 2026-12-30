@@ -364,6 +364,25 @@ class CacheLayer(FrappeTestCase):
 		self.assertEqual(row.street2, "UNIT 103")
 		self.assertEqual(row.city, "SPRINGFIELD")
 
+	def test_an_address_split_by_hand_survives_the_next_check_until_the_dealer_moves(self):
+		number = "1-99-888-01-XX-12345"
+
+		def check(address):
+			stub = ez_check.EZCheckResult(ffl_number=number, found=True, status="Verified",
+				licensee_name="BANG INC", expiry_date=date(2028, 12, 31), address=address)
+			with patch.object(ATFFormScraperProvider, "verify", return_value=stub):
+				ez_check.verify(number, force_live=True)
+			return frappe.db.get_value("ATF FFL Record", number, ["street", "city", "state", "zip"])
+
+		line = "123 MAIN ST, ANYTOWN, TX 75001"
+		self.assertEqual(check(line), (line, "", "", ""))
+		frappe.db.set_value("ATF FFL Record", number,
+			{"street": "123 Main St", "city": "Anytown", "state": "TX", "zip": "75001"})
+		self.assertEqual(check(line), ("123 Main St", "Anytown", "TX", "75001"))
+		moved = "9 OAK RD, ANYTOWN, TX 75001"
+		self.assertEqual(check(moved), (moved, "", "", ""), "never the old premises")
+		self.assertEqual(check("9 OAK RD ANYTOWN TX - 75001"), ("9 OAK RD", "ANYTOWN", "TX", "75001"))
+
 	def test_lookup_and_create_returns_summary_dict(self):
 		"""The list-view "+ Lookup by FFL #" wrapper returns a JSON summary
 		and upserts the row."""

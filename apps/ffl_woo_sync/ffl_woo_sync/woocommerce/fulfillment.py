@@ -1132,7 +1132,7 @@ def _ffl_record_on_file(o) -> str:
 
 def lookup_missing_dealers() -> None:
 	"""Daily: queue the lookup for every open order whose dealer has not been checked since the order came in
-	(an eZ Check outage, or an order older than the lookup at intake)."""
+	or last changed, as its license may have (an eZ Check outage, or an order older than the lookup at intake)."""
 	from ffl_core.compliance.dealer_transfer import queue_ffl_lookup
 
 	for (number,) in frappe.db.sql(
@@ -1143,7 +1143,7 @@ def lookup_missing_dealers() -> None:
 		WHERE o.order_status = 'Pending Fulfillment'
 		  AND IFNULL(o.ffl_license, '') != ''
 		  AND IFNULL(o.atf_ffl_record, '') = ''
-		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.creation)
+		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.modified)
 		"""):
 		queue_ffl_lookup(number)
 

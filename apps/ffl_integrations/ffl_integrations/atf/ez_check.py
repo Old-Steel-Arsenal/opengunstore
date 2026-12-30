@@ -327,7 +327,11 @@ def _upsert_cache(result: EZCheckResult) -> None:
 		"loaded_at": now_datetime(),
 		"live_verified_at": now_datetime(),
 	}
-	if frappe.db.exists("ATF FFL Record", result.ffl_number):
+	on_file = frappe.db.get_value("ATF FFL Record", result.ffl_number,
+		["street", "street2", "city", "state", "zip"], as_dict=True)
+	if on_file:
+		if not values["state"] and _same_address(on_file, result.address or values["street"]):
+			values.update(on_file)
 		frappe.db.set_value("ATF FFL Record", result.ffl_number, values, update_modified=False)
 	else:
 		try:
@@ -340,6 +344,13 @@ def _upsert_cache(result: EZCheckResult) -> None:
 			# Concurrent insert raced ahead; fall back to update.
 			frappe.db.set_value("ATF FFL Record", result.ffl_number, values, update_modified=False)
 	frappe.db.commit()
+
+
+def _same_address(on_file: dict, line: str) -> bool:
+	"""A person split the ATF's address line by hand where the parser could not, and the line has not changed:
+	every part they filled in is still in it. A dealer that moved fails this and takes the new line."""
+	parts = [(on_file.get(f) or "").strip().upper() for f in ("street", "city", "zip")]
+	return bool(on_file.get("state")) and all(p and p in line.upper() for p in parts)
 
 
 class _ManualOnlyProvider:

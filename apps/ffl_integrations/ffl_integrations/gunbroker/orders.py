@@ -720,7 +720,7 @@ def cache_dealer_licence(ffl_number: str) -> None:
 
 def lookup_missing_dealers() -> None:
 	"""Daily: queue the lookup for every open order whose dealer has not been
-	checked since the order came in.
+	checked since the order came in or last changed (its licence may have).
 
 	The poll only re-reads an order GunBroker has changed, so a lookup lost to
 	an eZ Check outage, or an order synced before lookups existed, would
@@ -736,7 +736,7 @@ def lookup_missing_dealers() -> None:
 		WHERE o.order_status = 'Pending Fulfillment'
 		  AND IFNULL(o.ffl_number, '') != ''
 		  AND IFNULL(o.atf_ffl_record, '') = ''
-		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.creation)
+		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.modified)
 		""", as_dict=True)
 	for row in rows:
 		_queue_dealer_lookup(row)
