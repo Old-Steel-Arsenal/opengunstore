@@ -264,6 +264,7 @@ class PendingDispositionsApp {
 					.ffl-pending-orders .legs .btn, .ffl-pending-orders .legs .leg-do + span { margin-left: 8px; }
 					.ffl-pending-orders .pd-bad, .ffl-pending-orders .overdue { color: var(--text-on-red); }
 					.ffl-pending-orders .pd-warn { color: var(--text-on-orange); }
+					.ffl-pending-orders .pd-good { color: var(--text-on-green); }
 					/* A fixed width lines the buttons up from card to card. */
 					.ffl-pending.ffl-pending-orders .actions { display: flex; flex-flow: row wrap; gap: 6px; width: 230px; }
 					.ffl-pending-orders .actions .btn { flex: 1 0 auto; }
@@ -576,7 +577,7 @@ class PendingDispositionsApp {
 					: `<a href="/app/sales-invoice/${row.sales_invoice}">${row.sales_invoice}</a>`,
 				isPickup ? __('In-store pickup')
 					: dest ? __('to {0}', [esc(dest)]) + (needsFfl && !noFfl && !row.ffl_expired
-						? `, ${row.ffl_checked === false ? __('FFL not checked') : __('FFL valid')}` : '')
+						? `, ${row.ffl_checked === false ? __('FFL not checked') : `<span class="pd-good">${__('FFL valid')}</span>`}` : '')
 					: !noFfl && __('Counter pickup'),
 				isCounter && row.is_business && __('Business (FFL)'),
 				`${this._day(row)}, <span class="${row.overdue ? 'overdue' : ''}">${row.age_days ? ffl.count(row.age_days, 'day', 'days') : __('today')}</span>`,
