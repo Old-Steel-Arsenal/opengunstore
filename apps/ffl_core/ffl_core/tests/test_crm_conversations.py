@@ -9,7 +9,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.api import crm_app as api
-from ffl_core.crm import conversations, version
+from ffl_core.crm import conversations, unread, version
 from ffl_core.crm.mail import CATEGORY_FIELD, LEAD, OTHER_MAIL, _new_lead
 from ffl_core.tests import test_crm_memory as M
 from ffl_core.tests.crm_support import CLERK, MANAGER, CRMTestCase, user
@@ -55,6 +55,19 @@ class CRMAppCase(CRMTestCase):
 
 
 class TestLists(CRMAppCase):
+	def unread_since(self, hours: int) -> None:
+		frappe.db.set_default(unread.SINCE, str(add_to_date(now_datetime(), hours=hours)))
+		# A new site's Administrator is made before the site has its time zone: hours ahead of its clock.
+		frappe.db.set_value("User", "Administrator", "creation", add_to_date(now_datetime(), days=-1), update_modified=False)
+
+	def is_unread(self, deal) -> bool:
+		return next(r["unread"] for r in api.conversation_list("all", assigned="")["rows"] if r["name"] == deal.name)
+
+	def open(self, deal) -> None:
+		"""As the page does."""
+		if at := api.conversation(DEAL, deal.name)["unread_to"]:
+			api.mark_read(deal.name, at)
+
 	def test_a_waiting_deal_moves_from_inbox_to_its_person_and_out_when_closed(self):
 		deal = self.deal()
 		frappe.set_user(MANAGER)
@@ -86,6 +99,71 @@ class TestLists(CRMAppCase):
 		self.assertEqual(note(), "Call after five")
 		frappe.set_user("Administrator")
 		self.assertEqual(note(), "", "nobody else is shown it")
+
+	def test_a_customers_message_is_unread_for_each_person_until_they_open_it(self):
+		deal = self.deal(_assign=json.dumps([MANAGER, CLERK]))
+		self.unread_since(hours=-1)
+		self.assertFalse(self.is_unread(deal), "nothing was written")
+		_mail(DEAL, deal.name, received=False, owner=CLERK)
+		self.assertFalse(self.is_unread(deal), "what the store sends is not unread")
+		_mail(DEAL, deal.name)
+		self.assertTrue(self.is_unread(deal))
+		self.open(deal)
+		self.assertFalse(self.is_unread(deal))
+		self.assertIsNone(api.conversation(DEAL, deal.name)["unread_to"])
+		frappe.set_user(MANAGER)
+		self.assertTrue(self.is_unread(deal), "a colleague's reading is theirs alone")
+		_mail(DEAL, deal.name)
+		frappe.set_user("Administrator")
+		self.assertTrue(self.is_unread(deal), "the next message is unread again")
+
+	def test_a_message_that_came_while_reading_stays_unread(self):
+		deal = self.deal()
+		self.unread_since(hours=-1)
+		_mail(DEAL, deal.name)
+		shown = api.conversation(DEAL, deal.name)["unread_to"]
+		_mail(DEAL, deal.name)
+		api.mark_read(deal.name, shown)
+		self.assertTrue(self.is_unread(deal))
+		self.open(deal)
+		api.mark_read(deal.name, shown)   # a slow tab
+		self.assertFalse(self.is_unread(deal))
+
+	def test_your_own_answer_reads_it_and_the_leads_mail_counts(self):
+		lead = _new_lead(BUYER, "Pat Buyer")
+		deal = self.deal(lead=lead)
+		self.unread_since(hours=-1)
+		_mail(LEAD, lead)
+		self.assertTrue(self.is_unread(deal))
+		_mail(DEAL, deal.name, received=False)
+		self.assertFalse(self.is_unread(deal))
+
+	def test_mail_from_before_it_shipped_or_before_the_account_is_read(self):
+		deal = self.deal()
+		_mail(DEAL, deal.name)
+		self.unread_since(hours=1)
+		self.assertFalse(self.is_unread(deal))
+		self.unread_since(hours=-1)
+		self.assertTrue(self.is_unread(deal))
+		frappe.db.set_value("User", "Administrator", "creation", add_to_date(now_datetime(), hours=1), update_modified=False)
+		self.assertFalse(self.is_unread(deal))
+
+	def test_the_start_is_kept_and_a_read_conversation_can_be_deleted(self):
+		self.unread_since(hours=-1)
+		since = frappe.db.get_default(unread.SINCE)
+		unread.start()
+		self.assertEqual(frappe.db.get_default(unread.SINCE), since)
+		deal = self.deal()
+		_mail(DEAL, deal.name)
+		self.open(deal)
+		frappe.delete_doc(DEAL, deal.name)
+		self.assertFalse(frappe.db.exists(DEAL, deal.name))
+
+	def test_only_who_may_read_it_marks_it(self):
+		deal = self.deal()
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			api.mark_read(deal.name, str(now_datetime()))
 
 	def test_a_clerk_is_shown_only_what_they_may_read(self):
 		deal = self.deal()

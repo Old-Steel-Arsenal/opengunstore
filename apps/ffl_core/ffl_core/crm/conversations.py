@@ -18,7 +18,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_datetime, get_fullname, get_system_timezone
 
 from ffl_core.crm import customer as deal_customer
-from ffl_core.crm import deals, digest, mail, memory, my_note, notes, pos_link_on, reply_draft, sell_requests, team, version
+from ffl_core.crm import deals, digest, mail, memory, my_note, notes, pos_link_on, reply_draft, sell_requests, team, unread, version
 from ffl_core.crm.deals import DEAL, DONE
 from ffl_core.crm.mail import CATEGORY, CATEGORY_FIELD, LEAD, OTHER_MAIL, OWNER_FIELD
 from ffl_core.utils import html_to_plain_text
@@ -166,11 +166,11 @@ def listed(view: str, status: str = "open", assigned: str = "", start: int = 0, 
 		limit_page_length=count + 1, fields=["name", "lead_name", "email", "status", "lead", "deal_owner", "_assign",
 			"communication_status", WAITING, "modified", memory.SUMMARY, sell_requests.SELL])
 	more, rows = len(rows) > count, _with_mail(DEAL, rows[:count])
-	mine = my_note.texts(DEAL, [r.name for r in rows])
+	mine, fresh = my_note.texts(DEAL, [r.name for r in rows]), unread.newest(rows)
 	return {"more": more, "rows": [{"name": r.name, "title": r.lead_name or r.email or r.name, "subject": r.subject, "text": r.text,
 		"status": r.status, "finished": r.status in _finished(), "sell": bool(r.get(sell_requests.SELL)),
 		"waiting_since": _waiting(r), "modified": _at(r.modified), "assignees": _people(_assignees(r._assign)),
-		"my_note": mine.get(r.name) or ""} for r in rows]}
+		"my_note": mine.get(r.name) or "", "unread": r.name in fresh} for r in rows]}
 
 
 def _mail_filters(category: str = "") -> list:
@@ -286,9 +286,14 @@ def conversation(doctype: str, name: str) -> dict:
 		"category": doc.get(CATEGORY_FIELD) if doctype == LEAD and doc.status == OTHER_MAIL else None,
 		"assignees": _people(_assignees(doc.get("_assign"))), "can_write": bool(frappe.has_permission(doctype, "write", doc=doc)),
 		"sell": _sell(doc) if deal else None, "mails": mails, "notes": _notes(doc), "tasks": _tasks(records),
-		"my_note": my_note.text(doctype, name),
+		"my_note": my_note.text(doctype, name), "unread_to": unread.newest([doc]).get(doc.name) if deal else None,
 		"files": [_file(f) for dt, dn in records for f in frappe.get_all("File", filters={"attached_to_doctype": dt, "attached_to_name": dn,
 			"is_folder": 0}, fields=["name", "file_name", "file_url", "file_size"], order_by="creation desc")]}
+
+
+def mark_read(name: str, read_to: str) -> None:
+	reply_draft.record(DEAL, name, "read")
+	unread.mark(name, read_to)
 
 
 # ── who has it, and where it goes ──

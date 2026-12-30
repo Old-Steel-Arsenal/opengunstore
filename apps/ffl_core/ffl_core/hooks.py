@@ -1520,7 +1520,8 @@ override_whitelisted_methods = {
 # Ignore links to specified DocTypes when deleting documents
 # -----------------------------------------------------------
 
-# ignore_links_on_delete = ["Communication", "ToDo"]
+# How far someone has read a conversation never keeps the conversation or the person from being deleted.
+ignore_links_on_delete = ["CRM Conversation Read"]
 
 # Request Events
 # ----------------

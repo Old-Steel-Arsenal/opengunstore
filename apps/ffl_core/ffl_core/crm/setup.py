@@ -42,6 +42,7 @@ from ffl_core.crm import my_note
 from ffl_core.crm import notes
 from ffl_core.crm.orders import DEAL_FIELD
 from ffl_core.crm import sell_requests
+from ffl_core.crm import unread
 from ffl_core.crm.web_orders import ORDER as WEB_ORDER, WON_BY
 
 CRM_SETTINGS = "ERPNext CRM Settings"
@@ -1270,6 +1271,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(lambda: memory.refresh_layout(on_migrate=True))
 		_as_administrator(notes.place)
 		_as_administrator(my_note.place)
+		_as_administrator(unread.start)
 		_as_administrator(team.apply)
 		_as_administrator(version.ensure_menu_item)
 		if backfill:

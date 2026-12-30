@@ -33,6 +33,7 @@ async function load() {
     const first = !conv.value
     conv.value = next
     problem.value = ''
+    if (next.unread_to && !document.hidden) app('mark_read', { name: props.name, read_to: next.unread_to }).catch(() => {})   // the next minute tries again
     if (first || note.value === noteWas) note.value = noteWas = next.my_note   // not while it is being written
     if (first) { if (!next.mails.length && next.notes.length) tab.value = 'notes' }
   } catch (e) {
