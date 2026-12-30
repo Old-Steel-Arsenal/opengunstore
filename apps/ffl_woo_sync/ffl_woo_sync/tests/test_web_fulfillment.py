@@ -747,21 +747,23 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 			self._set_ffl(order, number=_DEALER, record=_DEALER)
 			self.assertTrue(self._card(order)["ffl_checked"])
 
+	def _record(self, number: str, expiry) -> str:
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": number, "licensee_name": "TEST LICENSEE",
+			"expiry_date": expiry}).insert(ignore_permissions=True, ignore_if_duplicate=True)
+		return number
+
 	def test_a_license_this_store_already_holds_a_record_of_is_read_from_it(self):
 		(gun,) = self._guns(1)
 		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
 		self._set_ffl(order, number=_DEALER)
 		card = self._card(order)
 		self.assertEqual((card["ffl_checked"], card["ffl_expired"], card["stage"]), (True, False, "ready_ship"))
-		frappe.db.set_value("ATF FFL Record", _DEALER, "expiry_date", add_days(nowdate(), -1))
+		self._set_ffl(order, number=self._record("1-99-888-01-2D-09995", add_days(nowdate(), -1)))
 		card = self._card(order)
 		self.assertEqual((card["ffl_expired"], card["stage"]), (True, "blocked"))
 
 	def test_a_collectors_record_from_an_earlier_order_does_not_check_this_one(self):
-		collector = "9-99-888-03-2D-09998"
-		if not frappe.db.exists("ATF FFL Record", collector):
-			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": collector, "licensee_name": "COLLECTOR",
-				"expiry_date": add_days(nowdate(), 365)}).insert(ignore_permissions=True)
+		collector = self._record("9-99-888-03-2D-09998", add_days(nowdate(), 365))
 		(gun,) = self._guns(1)
 		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
 		self._set_ffl(order, number=collector)
