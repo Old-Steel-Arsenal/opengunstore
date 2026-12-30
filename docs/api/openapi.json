@@ -202,6 +202,29 @@
           "body"
         ]
       },
+      "CRM_Conversation_Read": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/CRM%20Conversation%20Read — see docs/api/frappe-rest.md.",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "User (Link: User)"
+          },
+          "deal": {
+            "type": "string",
+            "description": "Conversation (Link: CRM Deal)"
+          },
+          "read_to": {
+            "type": "string",
+            "description": "Read to"
+          }
+        },
+        "required": [
+          "user",
+          "deal",
+          "read_to"
+        ]
+      },
       "CRM_Customer_Memory": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/CRM%20Customer%20Memory — see docs/api/frappe-rest.md.",
@@ -7233,6 +7256,14 @@
             ],
             "description": "Follow the catalog category tree"
           },
+          "sync_product_cost": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Send product costs to the shop"
+          },
           "excise_tax_rate_ids": {
             "type": "string",
             "description": "Excise tax rate IDs"
@@ -11472,7 +11503,7 @@
           "ffl_core"
         ],
         "summary": "Give conversations to someone: they become the owner, and are told as on any assignment. People already on",
-        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:94`",
+        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:109`",
         "operationId": "ffl_core.api.crm_app.assign",
         "responses": {
           "200": {
@@ -11528,7 +11559,7 @@
         "operationId": "ffl_core.api.crm_app.conversation",
         "responses": {
           "200": {
-            "description": "dict: {\"moved_to\": the CRM Deal} for a lead that became one, else {\"doctype\", \"name\", \"title\", \"first_name\", \"email\", \"phone\", \"contact\", \"status\", \"finished\", \"done\": closed by hand, \"waiting_since\", \"subject\", \"category\", \"assignees\", \"can_write\", \"sell\": a sell request's {\"gun\", \"stage\", \"offer\", \"currency\", \"details\", \"photos\"} or None, \"mails\": oldest first [{\"name\", \"ours\", \"sender\", \"sender_name\", \"to\", \"cc\", \"bcc\", \"subject\", \"html\": as stored, not cleaned, \"at\", \"status\", \"scheduled\", \"can_change\", \"attachments\"}], \"notes\": [{\"name\", \"text\", \"by\", \"at\", \"pinned\"}], \"tasks\": [{\"name\", \"title\", \"due\", \"assigned_to\"}], \"my_note\", \"files\"}.",
+            "description": "dict: {\"moved_to\": the CRM Deal} for a lead that became one, else {\"doctype\", \"name\", \"title\", \"first_name\", \"email\", \"phone\", \"contact\", \"status\", \"finished\", \"done\": closed by hand, \"waiting_since\", \"subject\", \"category\", \"assignees\", \"can_write\", \"sell\": a sell request's {\"gun\", \"stage\", \"offer\", \"currency\", \"details\", \"photos\"} or None, \"mails\": oldest first [{\"name\", \"ours\", \"sender\", \"sender_name\", \"to\", \"cc\", \"bcc\", \"subject\", \"html\": as stored, not cleaned, \"at\", \"status\", \"scheduled\", \"can_change\", \"attachments\"}], \"notes\": [{\"name\", \"text\", \"by\", \"at\", \"pinned\"}], \"tasks\": [{\"name\", \"title\", \"due\", \"assigned_to\"}], \"my_note\", \"files\", \"unread_to\": for ``mark_read`` when a customer's message is new to you, else None}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11581,7 +11612,7 @@
         "operationId": "ffl_core.api.crm_app.conversation_list",
         "responses": {
           "200": {
-            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}], \"my_note\": your own note on it}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
+            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}], \"my_note\": your own note on it, \"unread\": a customer's message you have not opened}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11673,7 +11704,7 @@
           "ffl_core"
         ],
         "summary": "File a piece of mail as other mail.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:159`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:174`",
         "operationId": "ffl_core.api.crm_app.file_mail",
         "responses": {
           "200": {
@@ -11726,7 +11757,7 @@
           "ffl_core"
         ],
         "summary": "Mark a CRM Task done.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:174`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:189`",
         "operationId": "ffl_core.api.crm_app.finish_task",
         "responses": {
           "200": {
@@ -11774,7 +11805,7 @@
           "ffl_core"
         ],
         "summary": "Make a conversation of a piece of other mail, by CRM's own conversion.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:144`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:159`",
         "operationId": "ffl_core.api.crm_app.make_conversation",
         "responses": {
           "200": {
@@ -11816,6 +11847,59 @@
                 },
                 "required": [
                   "lead"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.crm_app.mark_read": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "You have read a conversation: it is no longer unread in your lists. Nobody else's change.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:94`",
+        "operationId": "ffl_core.api.crm_app.mark_read",
+        "responses": {
+          "200": {
+            "description": "None: Nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "The CRM Deal's name."
+                  },
+                  "read_to": {
+                    "type": "string",
+                    "description": "The \"unread_to\" ``conversation`` gave. A message that came after it stays unread."
+                  }
+                },
+                "required": [
+                  "name",
+                  "read_to"
                 ]
               }
             }
@@ -11880,7 +11964,7 @@
           "ffl_core"
         ],
         "summary": "The people who have a conversation, or every contact a search finds, 50 at a time.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:188`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:203`",
         "operationId": "ffl_core.api.crm_app.people",
         "responses": {
           "200": {
@@ -11931,7 +12015,7 @@
           "ffl_core"
         ],
         "summary": "One contact: their conversations, and what the store knows of them as a customer.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:203`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:218`",
         "operationId": "ffl_core.api.crm_app.person",
         "responses": {
           "200": {
@@ -11979,7 +12063,7 @@
           "ffl_core"
         ],
         "summary": "Open a conversation again that was closed by hand.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:130`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:145`",
         "operationId": "ffl_core.api.crm_app.reopen",
         "responses": {
           "200": {
@@ -12027,7 +12111,7 @@
           "ffl_core"
         ],
         "summary": "Change your own choices on the CRM pages.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:233`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:248`",
         "operationId": "ffl_core.api.crm_app.save_prefs",
         "responses": {
           "200": {
@@ -12074,7 +12158,7 @@
           "ffl_core"
         ],
         "summary": "Change the store's CRM settings; the ones not named stay.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:260`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:275`",
         "operationId": "ffl_core.api.crm_app.save_settings",
         "responses": {
           "200": {
@@ -12121,7 +12205,7 @@
           "ffl_core"
         ],
         "summary": "People and conversations a text finds: names, email addresses, phone numbers and mail subjects.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:219`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:234`",
         "operationId": "ffl_core.api.crm_app.search",
         "responses": {
           "200": {
@@ -12169,7 +12253,7 @@
           "ffl_core"
         ],
         "summary": "The store's CRM settings (Lead Mail Settings), as the Settings page edits them.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:248`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:263`",
         "operationId": "ffl_core.api.crm_app.settings",
         "responses": {
           "200": {
@@ -12199,7 +12283,7 @@
           "ffl_core"
         ],
         "summary": "Take someone off a conversation. With nobody left on it a waiting customer is back in the Inbox.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:115`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:130`",
         "operationId": "ffl_core.api.crm_app.unassign",
         "responses": {
           "200": {
@@ -34241,6 +34325,52 @@
                   },
                   "key_id": {
                     "description": "WooCommerce's id for the key (not used)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_woo_sync.woocommerce.cost.preview_product_costs": {
+      "post": {
+        "tags": [
+          "ffl_woo_sync"
+        ],
+        "summary": "The cost each listed product would carry on the website. Writes nothing and asks the",
+        "description": "website nothing.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:150`",
+        "operationId": "ffl_woo_sync.woocommerce.cost.preview_product_costs",
+        "responses": {
+          "200": {
+            "description": "{\"enabled\": bool, \"products\": [{doctype, name, product_id, parent, cost}]}; cost null = not known, the product is left as it is; 0 = left empty on the website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": "string",
+                    "description": "\"retail\" (default; the only store).",
+                    "default": "retail"
                   }
                 }
               }

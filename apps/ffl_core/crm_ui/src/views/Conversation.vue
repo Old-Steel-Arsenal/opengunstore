@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Badge, Button, Dialog, Dropdown, TabButtons, Textarea, toast } from 'frappe-ui'
 import { app, attempt, boot, call, crm, me, prefs, refreshCounts } from '../api.js'
@@ -35,12 +35,24 @@ async function load() {
     problem.value = ''
     if (first || note.value === noteWas) note.value = noteWas = next.my_note   // not while it is being written
     if (first) { if (!next.mails.length && next.notes.length) tab.value = 'notes' }
+    markRead()
   } catch (e) {
     if (mine !== asked) return
     if (!conv.value) problem.value = e.message
   }
 }
 usePolling(load)
+// Read once its reader is on the page with the messages in front of them, not while it is open beside other work
+function markRead() {
+  const c = conv.value
+  if (!c?.unread_to || !document.hasFocus() || tab.value !== (c.mails.length ? 'emails' : 'notes')) return
+  const to = c.unread_to
+  c.unread_to = null
+  app('mark_read', { name: props.name, read_to: to }).catch(() => {})   // the next minute asks again
+}
+watch(tab, markRead)
+onMounted(() => window.addEventListener('focus', markRead))
+onBeforeUnmount(() => window.removeEventListener('focus', markRead))
 
 const tabs = computed(() => [
   { label: 'Emails', value: 'emails' },

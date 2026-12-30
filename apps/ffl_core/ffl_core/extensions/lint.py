@@ -75,7 +75,7 @@ FIRST_PARTY_IDS = frozenset({"osa_consignment", "osa_ai", "osa_ca_compliant", "o
 # gunshop_local_catalog answers every distributor price, quantity and firearm flag.
 FIRST_PARTY_HOOKS = {
 	"auth_hooks", "override_whitelisted_methods",
-	"distributor_stock_source", "distributor_stock_batch", "dropship_source_for_item", "distributor_web_price",
+	"distributor_stock_source", "distributor_stock_batch", "distributor_unit_costs", "dropship_source_for_item", "distributor_web_price",
 	"map_mode_for_item", "distributor_listing_push_failed", "woo_order_cancelled", "gunshop_local_catalog",
 }
 PORTAL_HOOKS = ("website_route_rules", "portal_menu_items", "website_redirects")

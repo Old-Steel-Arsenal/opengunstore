@@ -73,7 +73,7 @@ from ffl_woo_sync.woocommerce.client import (
     _conflict_resource_id,
     store_entry,
 )
-from ffl_woo_sync.woocommerce import mapping
+from ffl_woo_sync.woocommerce import cost, mapping
 
 
 # Serial No statuses that mean "this gun sold and left the building".
@@ -1222,6 +1222,7 @@ def push_item(
                 lambda: _update(wc, woo_id, payload, parent, retries=_retries),
                 update=True, skipped=skipped_photos)
         else:
+            payload.update(cost.for_new_product("Item", item_code, site))
             result = _without_dead_images(item_code, payload, lambda: _create_or_adopt(
                 wc, "Item", item_code, payload, parent=parent, site=site, retries=_retries),
                 skipped=skipped_photos)
@@ -1561,6 +1562,7 @@ def push_serial(
         if woo_id:
             result = _update(wc, woo_id, payload, retries=_retries)
         else:
+            payload.update(cost.for_new_product("Serial No", serial_no, site))
             result = _create_or_adopt(wc, "Serial No", serial_no, payload, site=site,
                                       retries=_retries)
             woo_id = str(result["id"])

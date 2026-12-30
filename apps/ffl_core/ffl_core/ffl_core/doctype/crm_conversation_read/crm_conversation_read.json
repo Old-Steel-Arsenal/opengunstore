@@ -1,0 +1,64 @@
+{
+ "actions": [],
+ "autoname": "format:{deal}-{user}",
+ "creation": "2026-12-30 12:00:00.000000",
+ "description": "How far one person has read one CRM conversation.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "deal",
+  "read_to"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "User",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "deal",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Conversation",
+   "options": "CRM Deal",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "read_to",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Read to",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-30 12:00:00",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "CRM Conversation Read",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Administrator",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
