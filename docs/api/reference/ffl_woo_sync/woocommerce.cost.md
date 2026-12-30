@@ -20,4 +20,4 @@ website nothing.
 
 **Returns:** {"enabled": bool, "products": [{doctype, name, product_id, parent, cost}]}; cost null = not known, the product is left as it is; 0 = left empty on the website.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:149`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:150`</sub>

@@ -34263,7 +34263,7 @@
           "ffl_woo_sync"
         ],
         "summary": "The cost each listed product would carry on the website. Writes nothing and asks the",
-        "description": "website nothing.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:149`",
+        "description": "website nothing.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:150`",
         "operationId": "ffl_woo_sync.woocommerce.cost.preview_product_costs",
         "responses": {
           "200": {
