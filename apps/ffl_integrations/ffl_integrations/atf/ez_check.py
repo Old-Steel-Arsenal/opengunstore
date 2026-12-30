@@ -262,6 +262,11 @@ def _is_fresh(cache: dict | None) -> bool:
 	return delta < timedelta(minutes=ttl_minutes)
 
 
+def checked_recently(ffl_number: str) -> bool:
+	"""eZ Check answered for this license within the cache lifetime."""
+	return _is_fresh(_load_cache(ffl_number))
+
+
 def _result_from_cache(cache: dict) -> EZCheckResult:
 	address = ", ".join(p for p in (cache.get("street"), cache.get("street2"),
 		cache.get("city"), cache.get("state"), cache.get("zip")) if p)

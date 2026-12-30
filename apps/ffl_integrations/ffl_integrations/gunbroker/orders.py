@@ -693,10 +693,8 @@ def unmask_licence(masked: str, ship_to_zip: str | None) -> str:
 
 
 def _queue_dealer_lookup(order) -> None:
-	"""Look up a dealer this store has never shipped to, so the card names it.
-
-	Without an ATF FFL Record the card can only show the licence number. A
-	masked licence has nothing to look up yet.
+	"""Check the order's dealer with eZ Check, so the card names it and says
+	whether its licence is valid. A masked licence has nothing to look up yet.
 	"""
 	if (order.atf_ffl_record or "").strip() or is_masked_licence(order.ffl_number):
 		return
@@ -721,7 +719,8 @@ def cache_dealer_licence(ffl_number: str) -> None:
 
 
 def lookup_missing_dealers() -> None:
-	"""Daily: queue the lookup for every open order whose dealer has no record.
+	"""Daily: queue the lookup for every open order whose dealer has not been
+	checked since the order came in.
 
 	The poll only re-reads an order GunBroker has changed, so a lookup lost to
 	an eZ Check outage, or an order synced before lookups existed, would
@@ -737,7 +736,7 @@ def lookup_missing_dealers() -> None:
 		WHERE o.order_status = 'Pending Fulfillment'
 		  AND IFNULL(o.ffl_number, '') != ''
 		  AND IFNULL(o.atf_ffl_record, '') = ''
-		  AND r.name IS NULL
+		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.creation)
 		""", as_dict=True)
 	for row in rows:
 		_queue_dealer_lookup(row)

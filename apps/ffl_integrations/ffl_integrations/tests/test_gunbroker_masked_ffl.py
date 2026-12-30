@@ -111,11 +111,29 @@ class TestANewDealerIsLookedUpOnTheSync(FrappeTestCase):
 			with self.subTest(**fields):
 				self._queued(**fields).assert_not_called()
 
-	def test_a_dealer_already_on_file_is_not_looked_up_again(self):
+	def test_a_dealer_on_file_is_looked_up_again_once_the_last_check_is_old(self):
 		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": self.DEALER,
 			"licensee_name": "ON FILE"}).insert(ignore_permissions=True,
 				ignore_if_duplicate=True)
-		self._queued().assert_not_called()
+		for hours, asked in ((-1, False), (-48, True)):
+			frappe.db.set_value("ATF FFL Record", self.DEALER, "live_verified_at",
+				frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=hours))
+			self.assertEqual(self._queued().called, asked, hours)
+
+	def test_a_dealer_who_gave_the_licence_up_reads_expired_an_outage_changes_nothing(self):
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": self.DEALER,
+			"licensee_name": "ON FILE"}).insert(ignore_permissions=True,
+				ignore_if_duplicate=True)
+		frappe.db.set_value("ATF FFL Record", self.DEALER, {"expiry_date": date(2099, 5, 1), "live_verified_at": None})
+		provider = MagicMock()
+		with patch("ffl_integrations.atf.ez_check.get_provider", return_value=provider), patch("frappe.db.commit"):
+			provider.verify.side_effect = EZCheckUnavailable("down")
+			orders.cache_dealer_licence(self.DEALER)
+			self.assertEqual(frappe.db.get_value("ATF FFL Record", self.DEALER, "expiry_date"), date(2099, 5, 1))
+			provider.verify.side_effect = None
+			provider.verify.return_value = EZCheckResult(ffl_number=self.DEALER, found=False, status="NotFound")
+			orders.cache_dealer_licence(self.DEALER)
+		self.assertIsNone(frappe.db.get_value("ATF FFL Record", self.DEALER, "expiry_date"))
 
 	def test_the_lookup_writes_the_record(self):
 		frappe.db.delete("ATF FFL Record", self.DEALER)

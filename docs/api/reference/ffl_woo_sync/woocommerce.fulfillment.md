@@ -101,4 +101,4 @@ Numbers tab.
 
 **Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of "no holds".
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1176`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1183`</sub>

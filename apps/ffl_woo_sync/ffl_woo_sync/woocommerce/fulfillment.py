@@ -1131,13 +1131,20 @@ def _ffl_record_on_file(o) -> str:
 
 
 def lookup_missing_dealers() -> None:
-	"""Daily: queue the lookup for every open order whose dealer has no record (an eZ Check outage, or an
-	order older than the lookup at intake)."""
+	"""Daily: queue the lookup for every open order whose dealer has not been checked since the order came in
+	(an eZ Check outage, or an order older than the lookup at intake)."""
 	from ffl_core.compliance.dealer_transfer import queue_ffl_lookup
 
-	for number in frappe.get_all("Woo Online Order", pluck="ffl_license", distinct=True, filters={
-			"order_status": "Pending Fulfillment", "ffl_license": ["is", "set"],
-			"atf_ffl_record": ["is", "not set"]}):
+	for (number,) in frappe.db.sql(
+		"""
+		SELECT DISTINCT o.ffl_license
+		FROM `tabWoo Online Order` o
+		LEFT JOIN `tabATF FFL Record` r ON r.name = o.ffl_license
+		WHERE o.order_status = 'Pending Fulfillment'
+		  AND IFNULL(o.ffl_license, '') != ''
+		  AND IFNULL(o.atf_ffl_record, '') = ''
+		  AND (r.live_verified_at IS NULL OR r.live_verified_at < o.creation)
+		"""):
 		queue_ffl_lookup(number)
 
 
