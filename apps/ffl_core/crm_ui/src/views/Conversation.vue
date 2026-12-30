@@ -82,13 +82,16 @@ const assignOptions = computed(() => [
 
 // ---- close and reopen; mail that is no conversation: file it, or make one
 const reopen = () => attempt(async () => { await app('reopen', { name: props.name }); refreshCounts() })
-async function close() {
-  const ok = await attempt(() => crm('close_deal', { deal: props.name }))
-  if (!ok) return
+async function close(onlyMe = false) {
+  let stage
+  if (!(await attempt(async () => { stage = await crm('close_deal', { deal: props.name, only_me: onlyMe }) }))) return
   refreshCounts()
-  toast.success('Closed', { action: { label: 'Undo', onClick: reopen } })
+  if (stage === 'Done') toast.success('Closed', { action: { label: 'Undo', onClick: reopen } })
+  else toast.success('You were removed')
   router.push(prefs.start)
 }
+const shared = computed(() => isOn(me.user) && conv.value.assignees.length > 1)
+const closeOptions = [{ label: 'Close for everyone', onClick: () => close() }, { label: 'Only remove me', onClick: () => close(true) }]
 const fileOptions = boot.categories.map((c) => ({ label: c, onClick: () => attempt(async () => { await app('file_mail', { lead: props.name, category: c }); await load(); refreshCounts() }, 'Filed') }))
 const convert = (user) => attempt(async () => { const deal = await app('make_conversation', { lead: props.name, user }); refreshCounts(); router.replace('/c/' + encodeURIComponent(deal)) })
 const convertOptions = boot.staff.map((s) => ({ label: s.name, onClick: () => convert(s.user) }))
@@ -171,7 +174,8 @@ const heading = 'mb-2 text-base-medium'
       <div class="md:hidden"><Dropdown align="end" :options="moreActions"><Button icon="lucide-ellipsis" tooltip="More actions" /></Dropdown></div>
       <template v-if="isDeal && conv.can_write">
         <Button v-if="conv.done" label="Reopen" @click="reopen().then(load)" />
-        <Button v-else-if="!conv.finished" label="Close" @click="close" />
+        <Dropdown v-else-if="!conv.finished && shared" :options="closeOptions" align="end"><Button label="Close" icon-right="lucide-chevron-down" /></Dropdown>
+        <Button v-else-if="!conv.finished" label="Close" @click="close()" />
       </template>
       <Button variant="ghost" icon="lucide-panel-right" tooltip="Customer panel" class="hidden md:inline-flex xl:hidden" @click="panelOpen = !panelOpen" />
     </header>

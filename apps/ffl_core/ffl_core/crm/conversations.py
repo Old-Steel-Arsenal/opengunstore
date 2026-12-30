@@ -329,6 +329,18 @@ def unassign(name: str, user: str | None = None) -> list[dict]:
 	return _people(_assignees(frappe.db.get_value(DEAL, name, "_assign")))
 
 
+def leave(name: str) -> bool:
+	"""Take the caller off a conversation someone else is on too. False, with nothing changed, when nobody else is."""
+	if not isinstance(name, str):
+		return False
+	# Locked: of two people leaving at once, the second is the last one on it.
+	on = _assignees(frappe.db.get_value(DEAL, name, "_assign", for_update=True))
+	if not set(on) - {frappe.session.user}:
+		return False
+	unassign(name, frappe.session.user)
+	return True
+
+
 def reopen(name: str) -> str:
 	"""A conversation closed by hand goes back to the open ones. Returns its stage."""
 	reply_draft.record(DEAL, name, "write")
