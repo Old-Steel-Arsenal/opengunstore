@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import add_days, add_to_date, flt, now_datetime, nowdate
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.tests.test_preorder_handover import _gun_in, _serial, _units_in
@@ -785,16 +785,30 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 
 		self.assertEqual(self._looked_up(lambda: save(_UNSEEN_DEALER)), [_UNSEEN_DEALER])
 		self.assertEqual(self._looked_up(lambda: save(_UNSEEN_DEALER)), [], "saved again, same license")
-		self.assertEqual(self._looked_up(lambda: save(_DEALER)), [], "already on file")
+		for number, checked, asked in (
+				("1-99-888-01-2D-09994", add_to_date(now_datetime(), hours=-1), False),
+				("1-99-888-01-2D-09993", add_to_date(now_datetime(), days=-2), True),
+				("1-99-888-01-2D-09992", None, True)):
+			frappe.db.set_value("ATF FFL Record", self._record(number, add_days(nowdate(), 365)),
+				"live_verified_at", checked)
+			self.assertEqual(self._looked_up(lambda n=number: save(n)), [number] if asked else [], checked)
 		self.assertEqual(self._looked_up(lambda: save("9-99-888-03-2D-09997")), [], "a collector is never listed")
 
-	def test_the_daily_retry_asks_only_for_open_orders_with_no_record(self):
+	def test_the_daily_retry_asks_about_open_orders_not_checked_since_they_last_changed(self):
 		from ffl_woo_sync.woocommerce.fulfillment import lookup_missing_dealers
 
 		(gun,) = self._guns(1)
 		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
 		self._set_ffl(order, number=_UNSEEN_DEALER)
 		self.assertEqual(self._looked_up(lookup_missing_dealers).count(_UNSEEN_DEALER), 1)
+		number = self._record("1-99-888-01-2D-09991", add_days(nowdate(), 365))
+		self._set_ffl(order, number=number)
+		frappe.db.set_value("Woo Online Order", order, {"creation": add_to_date(now_datetime(), days=-20),
+			"modified": add_to_date(now_datetime(), days=-5)}, update_modified=False)
+		for days, asked in ((-9, True), (-3, False)):   # before the order's last change; after it
+			frappe.db.set_value("ATF FFL Record", number, "live_verified_at", add_to_date(now_datetime(), days=days))
+			self.assertEqual(number in self._looked_up(lookup_missing_dealers), asked, days)
+		self._set_ffl(order, number=_UNSEEN_DEALER)
 		frappe.db.set_value("Woo Online Order", order, "order_status", "Transferred")
 		self.assertNotIn(_UNSEEN_DEALER, self._looked_up(lookup_missing_dealers))
 

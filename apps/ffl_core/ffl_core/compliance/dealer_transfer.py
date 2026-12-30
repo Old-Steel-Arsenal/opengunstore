@@ -404,14 +404,18 @@ def _resolve_destination_ffl(ffl_number: str) -> str:
 
 
 def queue_ffl_lookup(ffl_number: str | None) -> None:
-	"""Look a dealer's license up in the background when no ATF FFL Record holds it yet, so an order's card
-	can say whether it is valid before anyone presses Dispose.
+	"""Ask eZ Check about an order's dealer in the background, so the card can say whether the license is valid
+	before anyone presses Dispose, and a dealer who gave it up since the last check is caught. An answer newer
+	than FFL Settings › Reuse Results For (a day by default) is not asked for again.
 
 	Its own job after commit: eZ Check is a network call and caching its answer commits. A Type 03 collector
 	is never listed there, so nothing is asked about one."""
 	number = (ffl_number or "").strip()
-	if (not number or is_cr_license(number) or frappe.db.exists("ATF FFL Record", number)
-			or "ffl_integrations" not in frappe.get_installed_apps()):
+	if not number or is_cr_license(number) or "ffl_integrations" not in frappe.get_installed_apps():
+		return
+	from ffl_integrations.atf.ez_check import checked_recently
+
+	if checked_recently(number):
 		return
 	frappe.enqueue("ffl_integrations.gunbroker.orders.cache_dealer_licence",
 		queue="short", job_id=f"ffl-lookup:{number}", deduplicate=True,

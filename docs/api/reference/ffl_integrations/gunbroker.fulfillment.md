@@ -36,7 +36,7 @@ curio or relic. Nothing is changed on a refusal.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:975`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:978`</sub>
 
 ## `correct_payment_details`
 
@@ -69,7 +69,7 @@ accounting correction rather than an edit.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:737`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:740`</sub>
 
 ## `dispose_gb_order`
 
@@ -101,7 +101,7 @@ dispositions — create_gb_invoice_now retries.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1157`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1160`</sub>
 
 ## `enter_gb_tracking`
 
@@ -127,7 +127,7 @@ replaced only once its own label is voided.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1709`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1712`</sub>
 
 ## `get_dispose_stock_lines`
 
@@ -145,7 +145,7 @@ taken from, for the "where did these come from?" step of Dispose.
 
 **Returns:** [{line, item_code, item_name, qty, locations: [{location, label, qty}], unassigned, chosen}] -- one per item-level line (ammunition, optics, parts). ``line`` is the GunBroker item id the dispose call keys its picks by; ``chosen`` is the sole place the item can only have come from (exactly one holds it, none is unassigned).
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1133`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1136`</sub>
 
 ## `list_pending_gb_orders`
 
@@ -197,7 +197,7 @@ it). ``refunded=0`` undoes the mark.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1084`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1087`</sub>
 
 ## `mark_payment_received`
 
@@ -230,7 +230,7 @@ the account of the Mode of Payment recorded.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:494`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:497`</sub>
 
 ## `push_gb_shipment`
 
@@ -260,7 +260,7 @@ Tracking still goes back to GunBroker only after Dispose.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1768`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1771`</sub>
 
 ## `push_tracking_now`
 
@@ -281,7 +281,7 @@ operator who has just bought the label and wants the buyer to see it.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1685`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1688`</sub>
 
 ## `reserved_gb_serials`
 
