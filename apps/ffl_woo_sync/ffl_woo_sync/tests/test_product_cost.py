@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 import requests
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import cost, sync
 
@@ -18,9 +19,7 @@ class CostCase(StoreCase):
 		super().setUp()
 		frappe.db.set_single_value("WooCommerce Settings", cost.FIELD, 1)
 		self.house = {}
-		get_hooks = frappe.get_hooks
-		self._start(patch("frappe.get_hooks", side_effect=lambda *a, **kw: ["house"]
-			if a and a[0] == cost.HOUSE_COST_HOOK else get_hooks(*a, **kw)))
+		self._start(answer_only("frappe.get_hooks", doctype_is(cost.HOUSE_COST_HOOK), return_value=["house"]))
 		get_attr = frappe.get_attr
 		self._start(patch("frappe.get_attr", side_effect=lambda path: (lambda codes: {
 			c: v for c, v in self.house.items() if c in codes}) if path == "house" else get_attr(path)))
