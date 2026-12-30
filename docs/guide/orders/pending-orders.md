@@ -78,7 +78,7 @@ The customer name comes first, with a badge only when something needs action:
 
 Under the name, one line says why the order waits. The facts follow: a link to the order, where the goods go, the date and the days waited, what is owed, and **Disposed** or **ShipStation #…** once that step is done.
 
-**FFL not checked** beside the dealer of a web or GunBroker order means the POS has not looked up that license yet. **Dispose** checks it.
+**FFL not checked** beside the dealer of a web or GunBroker order means the POS has no ATF record of that license yet. It looks the license up when the order arrives or its FFL changes, and tries again daily. **Dispose** checks it too. A C&R license stays **FFL not checked** until you fill in the C&R form.
 
 **Serial** lists the guns still to book out. When all are out, it lists the guns the order held. **Note** is the staff note typed on Create Order.
 

@@ -22,6 +22,8 @@ A reply, a note or an assignment made in one shows in the other. **Open links in
 | **All conversations** | Everything, open and closed |
 | **Customers** | Each customer's conversations and purchases |
 
+A bold conversation on a blue row has a customer's message you have not opened. Open it, or reply, and it goes back to normal. It is your own: a colleague's reading does not change it. What you open in the old CRM still shows as unread here.
+
 Reply, **Open order**, **Hold guns** and **Add want** are on the conversation. They work as in [Open an order from a CRM deal](open-an-order-from-a-deal.md) and [Hold a gun for a deal](hold-a-gun-for-a-deal.md).
 
 **Close** ends a conversation for everyone on it. The customer's next mail opens it again. When you share it with someone, **Close** asks:

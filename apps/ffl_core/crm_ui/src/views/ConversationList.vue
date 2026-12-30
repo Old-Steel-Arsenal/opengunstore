@@ -139,17 +139,17 @@ const names = (r) => r.assignees.map((a) => a.name).join(', ')
           </tr>
         </thead>
         <tbody>
-          <tr v-for="c in rows" :key="c.name" class="group cursor-pointer" @click="router.push(to(c))">
+          <tr v-for="c in rows" :key="c.name" :class="['group cursor-pointer', c.unread && 'bg-surface-blue-1']" @click="router.push(to(c))">
             <td class="hidden border-t border-outline-gray-1 py-3 pl-3 align-top md:table-cell" @click.stop>
               <Checkbox :model-value="selected.has(c.name)" :aria-label="'Select ' + c.title" @update:model-value="(v) => toggle(c.name, v)" />
             </td>
             <td class="border-t border-outline-gray-1 py-3 pl-3 pr-3 align-top group-hover:bg-surface-gray-1 md:w-56 md:pl-0">
               <div class="flex items-center gap-2">
-                <router-link :to="to(c)" class="min-w-0 break-words" @click.stop>{{ c.title }}</router-link>
+                <router-link :to="to(c)" :class="['min-w-0 break-words', c.unread && 'font-semibold']" @click.stop>{{ c.title }}<span v-if="c.unread" class="sr-only"> (unread)</span></router-link>
                 <Badge v-if="c.finished" :label="c.status === 'Done' ? 'Closed' : c.status" size="sm" />
               </div>
               <div class="md:hidden">
-                <div class="mt-1 text-ink-gray-8">{{ c.subject }}</div>
+                <div :class="['mt-1 text-ink-gray-8', c.unread && 'font-semibold']">{{ c.subject }}</div>
                 <div class="line-clamp-2 text-ink-gray-6">{{ c.text }}</div>
                 <div v-if="c.my_note" class="mt-1 line-clamp-2 whitespace-pre-line text-ink-gray-7"><span class="lucide-sticky-note mr-1 inline-block size-3.5 align-text-bottom" aria-label="My note"></span>{{ c.my_note }}</div>
                 <div class="mt-1 flex gap-3 text-sm">
@@ -159,7 +159,7 @@ const names = (r) => r.assignees.map((a) => a.name).join(', ')
               </div>
             </td>
             <td class="hidden border-t border-outline-gray-1 py-3 pr-4 align-top group-hover:bg-surface-gray-1 md:table-cell">
-              <div class="line-clamp-1 text-ink-gray-8">{{ c.subject }}</div>
+              <div :class="['line-clamp-1 text-ink-gray-8', c.unread && 'font-semibold']">{{ c.subject }}</div>
               <div class="line-clamp-1 text-ink-gray-5">{{ c.text }}</div>
             </td>
             <td class="hidden border-t border-outline-gray-1 py-3 align-top group-hover:bg-surface-gray-1 md:table-cell">

@@ -46,8 +46,8 @@ def conversation_list(view: str = "inbox", status: str = "open", assigned: str =
 
 	Returns:
 	    dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status",
-	    "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}], "my_note": your own note on it}], "more": there
-	    are more}. The longest waiting first; "all" the last changed first.
+	    "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}], "my_note": your own note on it,
+	    "unread": a customer's message you have not opened}], "more": there are more}. The longest waiting first; "all" the last changed first.
 	"""
 	frappe.only_for(CRM_ROLES)
 	return conversations.listed(view, status, assigned, cint(start), cint(count))
@@ -84,10 +84,25 @@ def conversation(doctype: str, name: str) -> dict:
 	    "details", "photos"} or None, "mails": oldest first [{"name", "ours", "sender", "sender_name", "to", "cc",
 	    "bcc", "subject", "html": as stored, not cleaned, "at", "status", "scheduled", "can_change", "attachments"}],
 	    "notes": [{"name", "text", "by", "at", "pinned"}], "tasks": [{"name", "title", "due", "assigned_to"}],
-	    "my_note", "files"}.
+	    "my_note", "files", "unread_to": for ``mark_read`` when a customer's message is new to you, else None}.
 	"""
 	frappe.only_for(CRM_ROLES)
 	return conversations.conversation(doctype, name)
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_read(name: str, read_to: str) -> None:
+	"""You have read a conversation: it is no longer unread in your lists. Nobody else's change.
+
+	Args:
+	    name: The CRM Deal's name.
+	    read_to: The "unread_to" ``conversation`` gave. A message that came after it stays unread.
+
+	Returns:
+	    None: Nothing.
+	"""
+	frappe.only_for(CRM_ROLES)
+	conversations.mark_read(name, read_to)
 
 
 @frappe.whitelist(methods=["POST"])
