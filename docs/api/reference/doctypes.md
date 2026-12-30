@@ -46,6 +46,18 @@ The text of a waiver or agreement customers sign.
 | `body` | Text Editor | Agreement Text | ✓ |  |
 | `description` | Small Text | Staff Notes |  |  |
 
+## CRM Conversation Read
+
+app: `ffl_core` · module: FFL Core · roles: Administrator
+
+How far one person has read one CRM conversation.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `user` | Link | User | ✓ | User |
+| `deal` | Link | Conversation | ✓ | CRM Deal |
+| `read_to` | Datetime | Read to | ✓ |  |
+
 ## CRM Customer Memory
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, System Manager
