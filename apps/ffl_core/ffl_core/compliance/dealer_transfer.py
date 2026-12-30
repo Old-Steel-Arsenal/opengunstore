@@ -35,6 +35,7 @@ from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
 from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
+from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.compliance.firearm import covered_serials_for_invoice
 from ffl_core.firearm import is_firearm_item, is_own_license, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line
@@ -400,3 +401,18 @@ def _resolve_destination_ffl(ffl_number: str) -> str:
 	frappe.throw(_(
 		"FFL {0} was not found in the ATF records. Run Verify FFL on the customer or supplier before shipping."
 	).format(ffl_number), title=_("Destination FFL Unresolved"))
+
+
+def queue_ffl_lookup(ffl_number: str | None) -> None:
+	"""Look a dealer's license up in the background when no ATF FFL Record holds it yet, so an order's card
+	can say whether it is valid before anyone presses Dispose.
+
+	Its own job after commit: eZ Check is a network call and caching its answer commits. A Type 03 collector
+	is never listed there, so nothing is asked about one."""
+	number = (ffl_number or "").strip()
+	if (not number or is_cr_license(number) or frappe.db.exists("ATF FFL Record", number)
+			or "ffl_integrations" not in frappe.get_installed_apps()):
+		return
+	frappe.enqueue("ffl_integrations.gunbroker.orders.cache_dealer_licence",
+		queue="short", job_id=f"ffl-lookup:{number}", deduplicate=True,
+		enqueue_after_commit=True, ffl_number=number)

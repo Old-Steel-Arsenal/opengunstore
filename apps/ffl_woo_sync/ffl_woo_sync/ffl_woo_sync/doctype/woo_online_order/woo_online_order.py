@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
+from ffl_core.compliance.dealer_transfer import queue_ffl_lookup
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
 
 TRANSFERRED = "Transferred"
@@ -64,6 +65,8 @@ class WooOnlineOrder(Document):
 			from ffl_woo_sync.woocommerce.webhook import _hold_units
 
 			_hold_units(self, guns, site=self.site or "retail")
+		if self.order_status == "Pending Fulfillment" and self.has_value_changed("ffl_license"):
+			queue_ffl_lookup(self.ffl_license)
 
 	def _take_guns_of_lines_given_an_item(self):
 		"""A line filed without an Item (webhook._process_lines) that a manager gives one now takes its units
