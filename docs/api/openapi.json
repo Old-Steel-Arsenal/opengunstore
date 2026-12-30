@@ -7233,6 +7233,14 @@
             ],
             "description": "Follow the catalog category tree"
           },
+          "sync_product_cost": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Send product costs to the shop"
+          },
           "excise_tax_rate_ids": {
             "type": "string",
             "description": "Excise tax rate IDs"
@@ -34241,6 +34249,52 @@
                   },
                   "key_id": {
                     "description": "WooCommerce's id for the key (not used)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_woo_sync.woocommerce.cost.preview_product_costs": {
+      "post": {
+        "tags": [
+          "ffl_woo_sync"
+        ],
+        "summary": "The cost each listed product would carry on the website. Writes nothing and asks the",
+        "description": "website nothing.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/cost.py:149`",
+        "operationId": "ffl_woo_sync.woocommerce.cost.preview_product_costs",
+        "responses": {
+          "200": {
+            "description": "{\"enabled\": bool, \"products\": [{doctype, name, product_id, parent, cost}]}; cost null = not known, the product is left as it is; 0 = left empty on the website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": "string",
+                    "description": "\"retail\" (default; the only store).",
+                    "default": "retail"
                   }
                 }
               }

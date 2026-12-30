@@ -2040,6 +2040,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · single · roles: System Manager
 | `reconcile_frequency` | Select | Reconcile frequency |  | Every 2 Hours, Daily, Weekly, Disabled |
 | `request_timeout_seconds` | Int | Request Timeout (s) |  |  |
 | `follow_category_tree` | Check | Follow the catalog category tree |  |  |
+| `sync_product_cost` | Check | Send product costs to the shop |  |  |
 | `excise_tax_rate_ids` | Data | Excise tax rate IDs |  |  |
 | `connect_status` | Small Text | Connect |  |  |
 | `last_push_at` | Datetime | Last push |  |  |

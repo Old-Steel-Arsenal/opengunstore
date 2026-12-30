@@ -376,6 +376,10 @@ scheduler_events = {
         "*/15 * * * *": [
             "ffl_woo_sync.woocommerce.tasks.retire_departed_guns",
         ],
+        # Product costs (WooCommerce Settings, off by default). Half past, clear of the reconcile.
+        "30 */2 * * *": [
+            "ffl_woo_sync.woocommerce.cost.scheduled_cost_sync",
+        ],
         # One 2-hourly cron carries all three, and all three gate on the same
         # per-site auto_sync_enabled switch before touching a store.
         # scheduled_reconcile additionally self-throttles via reconcile_frequency
